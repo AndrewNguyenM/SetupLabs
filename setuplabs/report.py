@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 
 from . import aero, grip, noise, optimize
 from .lap import Lap, usable
 from .lapsim import AeroTable, Car, calibrate, lap_error
+from .setups import Setup
 from .track import from_lap
 
 
@@ -56,9 +58,59 @@ def _fastest(laps: list[Lap]) -> Lap:
     return min(laps, key=lambda lap: lap.lap_time)
 
 
-def analyse(laps: list[Lap], track: str) -> str:
+@dataclass(frozen=True)
+class Session:
+    run_id: str
+    track: str
+    error: float  # the simulator's lap time minus the real one, in seconds
+
+
+@dataclass
+class Study:
+    """What one car's laps say about one track. Later parts are empty if `problem` is set."""
+
+    car: str
+    track: str
+    runs: dict[str, list[Lap]]  # usable laps at this track, all on the same setup
+    best: Lap
+    other_setup_laps: int  # usable laps at this track that were left out
+    noise: noise.Noise | None = None
+    brakes: grip.BrakeReport | None = None
+    fits: dict[str, aero.AxleFit] = field(default_factory=dict)
+    spread_mm: float | None = None
+    sessions: list[Session] = field(default_factory=list)
+    ideas: dict[str, optimize.Advice] = field(default_factory=dict)
+    problem: str | None = None  # why no setup change could be judged
+
+    @property
+    def laps(self) -> list[Lap]:
+        return [lap for laps in self.runs.values() for lap in laps]
+
+
+# Each idea, the largest changes it may make, and the garage setting it needs.
+IDEAS = {
+    "Ride height": (optimize.Limits(front_height=(-5, 5), rear_height=(-5, 5)), "RideHeight"),
+    "Springs": (
+        optimize.Limits(front_spring=(-0.15, 0.15), rear_spring=(-0.15, 0.15)),
+        "SpringRate",
+    ),
+    "Master cylinders": (optimize.Limits(brake_force=(-0.1, 0.25)), "FrontMasterCyl"),
+}
+
+
+def study(
+    laps: list[Lap],
+    track: str,
+    setups: Iterable[Setup] = (),
+    progress: Callable[[str], None] = lambda step: None,
+    exact: bool = False,
+) -> Study:
     """Pools every lap of one car, then judges one track. Springs and downforce belong to the
-    car, so laps from other tracks count. Noise and braking belong to the track."""
+    car, so laps from other tracks count. Noise and braking belong to the track.
+
+    `track` may be part of the name unless `exact`. With `setups`, ideas about settings the
+    car does not have are skipped.
+    """
     cars = {lap.car for lap in laps}
     if len(cars) > 1:
         raise ValueError(f"analyse one car at a time, not {', '.join(sorted(cars))}")
@@ -66,56 +118,100 @@ def analyse(laps: list[Lap], track: str) -> str:
     for lap in laps:
         runs.setdefault(lap.run_id, []).append(lap)
     runs = {run: good for run, found in runs.items() if (good := usable(found))}
-    here = {r: ls for r, ls in runs.items() if track.lower() in f"{ls[0].track} {r}".lower()}
+
+    def is_here(run: str, found: list[Lap]) -> bool:
+        if exact:
+            return found[0].track == track
+        return track.lower() in f"{found[0].track} {run}".lower()
+
+    here = {run: found for run, found in runs.items() if is_here(run, found)}
     if not here:
         raise ValueError(f"no usable laps at {track}")
-    setup = Counter(lap.setup_id for ls in here.values() for lap in ls).most_common(1)[0][0]
-    here = {r: ls for r, ls in here.items() if ls[0].setup_id == setup}
-    local = [lap for ls in here.values() for lap in ls]
-    out = [f"{local[0].car}, {track}: {len(local)} usable laps in {len(here)} runs on one setup"]
+    count = Counter(lap.setup_id for found in here.values() for lap in found)
+    setup_id = count.most_common(1)[0][0]
+    here = {run: found for run, found in here.items() if found[0].setup_id == setup_id}
+    local = [lap for found in here.values() for lap in found]
+    out = Study(local[0].car, track, here, _fastest(local), count.total() - len(local))
 
-    spread = noise.measure([[lap.lap_time for lap in ls] for ls in here.values()])
-    visible = spread.smallest_visible_gain(8)
-    out.append(
-        f"Lap-to-lap noise {spread.sd:.2f} s. Eight laps on each setup show a gain of {visible:.2f} s."
-    )
-    out.append(f"Brakes: {grip.brake_report(local).finding}")
+    progress("Checking your braking")
+    try:
+        out.brakes = grip.brake_report(local)
+    except ValueError:
+        pass  # too little full-throttle running to take drag out of the braking
+    setup = next((s for s in setups if s.setup_id == setup_id), None)
+    try:
+        out.noise = noise.measure([[lap.lap_time for lap in found] for found in here.values()])
+        _judge_setup(out, runs, setup, progress)
+    except ValueError as error:
+        out.problem = str(error)
+    return out
 
-    pooled = [lap for ls in runs.values() for lap in ls if lap.has_suspension]
-    fits = {a: aero.fit_axle(pooled, a) for a in aero.AXLES}
-    out.append(
-        "Downforce at 250 km/h, as a share of axle weight: "
-        + ", ".join(f"{a} {fit.downforce_g:.0%}" for a, fit in fits.items())
-    )
+
+def _judge_setup(
+    out: Study,
+    runs: dict[str, list[Lap]],
+    setup: Setup | None,
+    progress: Callable[[str], None],
+) -> None:
+    progress("Measuring downforce")
+    fast = out.best
+    pooled = [lap for found in runs.values() for lap in found if lap.has_suspension]
+    if not fast.has_suspension:
+        raise ValueError("these laps have no ride height or shock data")
+    out.fits = {a: aero.fit_axle(pooled, a) for a in aero.AXLES}
     # Wing angle changes the map itself, so only laps with this setup's wing can draw it.
-    same_wing = [lap for lap in pooled if lap.wing == local[0].wing]
-    aero_map = aero.AeroMap(aero.collect(same_wing, fits))
-    out.append(f"Ride heights moved independently by {aero_map.spread:.1f} mm at this wing angle.")
+    same_wing = [lap for lap in pooled if lap.wing == fast.wing]
+    aero_map = aero.AeroMap(aero.collect(same_wing, out.fits))
+    out.spread_mm = aero_map.spread
 
-    order = sorted(here, key=lambda r: _fastest(here[r]).lap_time)
-    baseline = [lap for lap in same_wing if lap.setup_id == setup]
-    share = local[0].front_share or 0.48
-    fast = _fastest(here[order[0]])
-    car, where, table = fit_car(baseline, fits, aero_map, [fast], share)
-    errors = []
-    for run, ls in runs.items():
-        if run == order[0] or ls[0].wing != local[0].wing:
+    progress("Checking the simulator against your other sessions")
+    baseline = [lap for lap in same_wing if lap.setup_id == fast.setup_id]
+    car, where, table = fit_car(baseline, out.fits, aero_map, [fast], fast.front_share or 0.48)
+    for run, found in runs.items():
+        if run == fast.run_id or found[0].wing != fast.wing:
             continue
-        lap = _fastest(ls)
+        lap = _fastest(found)
         unseen = replace(car, air=lap.air, mass=lap.mass)
-        path = where if run in here else from_lap(lap)
-        errors.append(lap_error(unseen, table, path, lap)[0])
-        out.append(f"  Simulator on {run}: {errors[-1]:+.2f} s")
+        path = where if run in out.runs else from_lap(lap)
+        out.sessions.append(Session(run, lap.track, lap_error(unseen, table, path, lap)[0]))
 
-    evidence = optimize.Evidence(max(spread.sd, optimize.MIN_GAIN), errors, fits)
-    searches = {
-        "Ride height": optimize.Limits(front_height=(-5, 5), rear_height=(-5, 5)),
-        "Springs": optimize.Limits(front_spring=(-0.15, 0.15), rear_spring=(-0.15, 0.15)),
-        "Master cylinders": optimize.Limits(brake_force=(-0.1, 0.25)),
-    }
-    for name, limits in searches.items():
-        advice = optimize.recommend(car, aero_map, where, limits, evidence, maps=12)
+    errors = [session.error for session in out.sessions]
+    evidence = optimize.Evidence(max(out.noise.sd, optimize.MIN_GAIN), errors, out.fits)
+    for name, (limits, setting) in IDEAS.items():
+        if setup and not any(s.name == setting for s in setup.settings):
+            continue
+        progress(f"Trying changes: {name.lower()}")
+        out.ideas[name] = optimize.recommend(car, aero_map, where, limits, evidence, maps=12)
+
+
+def analyse(laps: list[Lap], track: str) -> str:
+    """The study as text."""
+    found = study(laps, track)
+    out = [
+        f"{found.car}, {track}: {len(found.laps)} usable laps in {len(found.runs)} runs on one setup"
+    ]
+    if found.noise:
+        visible = found.noise.smallest_visible_gain(8)
+        out.append(
+            f"Lap-to-lap noise {found.noise.sd:.2f} s. "
+            f"Eight laps on each setup show a gain of {visible:.2f} s."
+        )
+    if found.brakes:
+        out.append(f"Brakes: {found.brakes.finding}")
+    if found.fits:
+        out.append(
+            "Downforce at 250 km/h, as a share of axle weight: "
+            + ", ".join(f"{a} {fit.downforce_g:.0%}" for a, fit in found.fits.items())
+        )
+    if found.spread_mm is not None:
+        out.append(
+            f"Ride heights moved independently by {found.spread_mm:.1f} mm at this wing angle."
+        )
+    out += [f"  Simulator on {s.run_id}: {s.error:+.2f} s" for s in found.sessions]
+    for name, advice in found.ideas.items():
         verdict = "worth a test drive" if advice.test_it else "keep the setup"
         out.append(f"{name}: {verdict}. Predicted gain {advice.gain:.2f} s")
         out += [f"  - {reason}" for reason in advice.reasons]
+    if found.problem:
+        out.append(f"The setup could not be judged: {found.problem}")
     return "\n".join(out)

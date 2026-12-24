@@ -15,13 +15,27 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from .lap import ON_TRACK, REFERENCE_AIR, REFERENCE_FUEL_L, Lap
+from .lap import (
+    BASIC_CHANNELS,
+    ON_TRACK,
+    REFERENCE_AIR,
+    REFERENCE_FUEL_L,
+    SUSPENSION_CHANNELS,
+    Lap,
+)
 from .setups import Setup, from_nested
 
 _TYPES = {0: "S1", 1: "?", 2: "<i4", 3: "<u4", 4: "<f4", 5: "<f8"}
 _VAR_HEADER_SIZE = 144
 # iRacing's names for channels that Garage61 calls something else.
 _ALIASES = {"BrakeABSactive": "ABSActive", "PlayerTrackSurface": "PositionType"}
+
+# Everything the analysis reads. Loading only these keeps a folder of long files in memory.
+ANALYSIS_CHANNELS = frozenset(BASIC_CHANNELS + SUSPENSION_CHANNELS) | {
+    "SessionTime", "Lap", "OnPitRoad", "PositionType", "ABSActive", "FuelLevel", "AirDensity",
+    "Alt", "Lat", "Lon", "WindVel", "WindDir", "YawNorth",
+}  # fmt: skip
+_WING_NAMES = ("RearWingAngle", "WingAngle", "WingSetting")  # each car has one of these
 
 
 @dataclass
@@ -88,7 +102,9 @@ class IbtFile:
             for axle, corner in (("front", "LeftFront"), ("rear", "LeftRear"))
             if (rate := self.setup.number(corner, "SpringRate")) is not None
         }
-        out["wing"] = self.setup.number("Rear", "RearWingAngle")
+        out["wing"] = next(
+            (w for n in _WING_NAMES if (w := self.setup.number("Rear", n)) is not None), None
+        )
         weights = [
             self.setup.number(corner, "CornerWeight")
             for corner in ("LeftFront", "RightFront", "LeftRear", "RightRear")
@@ -100,7 +116,8 @@ class IbtFile:
         return out
 
 
-def load(path: str | Path) -> IbtFile:
+def load(path: str | Path, channels: frozenset[str] | None = None) -> IbtFile:
+    """Reads one file. `channels` limits which columns are kept, by their names in `Lap`."""
     raw = Path(path).read_bytes()
     if len(raw) < 144:
         raise ValueError(f"{Path(path).name} is too short to be an .ibt file")
@@ -113,7 +130,8 @@ def load(path: str | Path) -> IbtFile:
     names, formats, offsets = [], [], []
     for i in range(n_vars):
         kind, offset, count = struct.unpack_from("<3i", raw, vars_at + i * _VAR_HEADER_SIZE)
-        name = raw[vars_at + i * _VAR_HEADER_SIZE + 16 :][:32].split(b"\0")[0].decode("latin-1")
+        name_at = vars_at + i * _VAR_HEADER_SIZE + 16
+        name = raw[name_at : name_at + 32].split(b"\0")[0].decode("latin-1")
         if count == 1:  # the high-rate array channels are not used
             names.append(name)
             formats.append(_TYPES[kind])
@@ -121,9 +139,12 @@ def load(path: str | Path) -> IbtFile:
     row = np.dtype({"names": names, "formats": formats, "offsets": offsets, "itemsize": row_len})
     # Count the rows from the file size: the header's own count is wrong after a crash.
     rows = np.frombuffer(raw, row, count=(len(raw) - data_at) // row_len, offset=data_at)
-    data = pd.DataFrame({_ALIASES.get(n, n): rows[n] for n in names})
+    columns = {_ALIASES.get(n, n): n for n in names}
+    data = pd.DataFrame(
+        {name: rows[n] for name, n in columns.items() if channels is None or name in channels}
+    )
 
-    info = raw[info_at : info_at + info_len].split(b"\0")[0].decode("cp1252", errors="replace")
+    info = _decode(raw[info_at : info_at + info_len].split(b"\0")[0])
     weekend = _section(info, "WeekendInfo")
     car = _player_car(info)
     tree = _section(info, "CarSetup")
@@ -149,6 +170,14 @@ def load(path: str | Path) -> IbtFile:
         Path(path).name,
         float(density[1]) if density else 0.75,
     )
+
+
+def _decode(text: bytes) -> str:
+    """Some files are written in UTF-8 and some in Windows-1252."""
+    try:
+        return text.decode("utf-8")
+    except UnicodeDecodeError:
+        return text.decode("cp1252", errors="replace")
 
 
 def _section(info: str, name: str) -> dict:

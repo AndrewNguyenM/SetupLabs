@@ -21,12 +21,38 @@ found a setup change it can justify**, because the ride heights in normal laps b
 | Spring calibration and downforce level | Real laps, and close to iRacing's own front/rear figure |
 | Downforce map against ride height | Synthetic car only: real laps do not vary enough |
 | Lap simulator | Real laps, but up to 1.5 s off on tracks it was not fitted to |
+| App | 33 real files from 7 cars, in Chromium on Linux. Not yet on Windows |
 | Optimizer | Suggests changes on a synthetic car, refuses on the real one |
 
-## Use
+## The app
+
+You need [Python](https://www.python.org/downloads/) 3.11 or newer. In a terminal, from this folder:
+
+```
+pip install -e .
+setuplabs app
+```
+
+If Windows says it can't find `setuplabs`, use `python -m setuplabs.cli app` instead.
+
+It opens in your browser and lists every `.ibt` file in iRacing's telemetry folder. Pick a car and a
+track, then press Analyze. That usually takes a minute or two the first time and is remembered after that.
+
+- **Result**: what to do, a replay of your best lap, and how you use the brakes in each zone.
+- **Laps**: any lap against your best, as charts or as a race on the map.
+- **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
+- **Files**: what you have driven. Files from elsewhere can be added here.
+
+Everything stays on your computer. The app only answers requests from the computer it runs on, never
+writes to the telemetry folder, and keeps its own files in `.setuplabs` in your home folder. Use
+`--folder` if your telemetry is somewhere else. One analysis reads at most 20 files of a car, starting
+with the track you picked.
+
+## Command line
 
 ```
 pip install -e ".[dev]"
+setuplabs app                       # the app described above
 setuplabs demo                      # the whole method on a made-up car with a known answer
 setuplabs import setup.htm run.ibt  # add files to a local database in data/
 setuplabs analyse --track Fuji *.ibt  # all of one car's files, judged for one track

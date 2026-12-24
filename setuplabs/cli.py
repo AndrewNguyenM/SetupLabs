@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import aero, garage61, grip, ibt, noise, optimize, setups, synthetic
+from . import aero, app, garage61, grip, ibt, noise, optimize, setups, synthetic
 from .lap import Lap, usable
 from .lapsim import lap_error
 from .report import analyse, fit_car
@@ -107,8 +107,15 @@ def cmd_aero(args):
 
 
 def cmd_analyse(args):
-    laps = read_laps([p for p in args.files if Path(p).suffix.lower() == ".ibt"])
+    laps = []
+    for path in args.files:
+        if Path(path).suffix.lower() == ".ibt":
+            laps += ibt.load(path, ibt.ANALYSIS_CHANNELS).laps()
     print(analyse(laps, args.track))
+
+
+def cmd_app(args):
+    app.run(args.folder, args.home, args.port, not args.no_browser)
 
 
 def cmd_demo(args):
@@ -170,6 +177,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--track", required=True, help="part of the track's name, such as Fuji")
     p.add_argument("files", nargs="+", help=".ibt files of one car, from any track")
     p.set_defaults(run_command=cmd_analyse)
+    p = sub.add_parser("app", help="open the app in your browser")
+    p.add_argument("--folder", help="where the .ibt files are, if not iRacing's usual folder")
+    p.add_argument("--home", help="where to keep added files and results (default ~/.setuplabs)")
+    p.add_argument("--port", type=int, default=app.PORT)
+    p.add_argument("--no-browser", action="store_true", help="only print the address")
+    p.set_defaults(run_command=cmd_app)
     sub.add_parser("demo", help="run the full method on made-up data").set_defaults(
         run_command=cmd_demo
     )

@@ -47,21 +47,41 @@ class BrakeReport:
     finding: str
 
 
+@dataclass(frozen=True)
+class Stop:
+    """One hard stop, from above 160 km/h. `start` and `end` are samples of the lap."""
+
+    start: int
+    end: int
+    entry_speed: float  # m/s
+    peak_pedal: float
+    abs_before_turn: bool  # the ABS worked while the car was still going straight
+
+
 def _signals(lap: Lap) -> dict[str, np.ndarray]:
     drag = fit_drag([lap])
+    s = _pedal_signals(lap)
+    s["tyre_brake"] = -lap.channel("LongAccel", SMOOTH_S) - max(drag.drag, 0) * s["v"] ** 2
+    s["load"] = lap.channel("VertAccel", SMOOTH_S)
+    s["ok"] = lap.on_track()
+    return s
+
+
+def _pedal_signals(lap: Lap) -> dict[str, np.ndarray]:
     v = lap.channel("Speed", SMOOTH_S)
     abs_on = (
         lap.data["ABSActive"].to_numpy(bool) if "ABSActive" in lap.data else np.zeros(len(v), bool)
     )
     return {
         "v": v,
-        "tyre_brake": -lap.channel("LongAccel", SMOOTH_S) - max(drag.drag, 0) * v**2,
         "lat": np.abs(lap.channel("LatAccel", SMOOTH_S)),
-        "load": lap.channel("VertAccel", SMOOTH_S),
         "pedal": lap.channel("Brake", SMOOTH_S),
         "abs": abs_on,
-        "ok": lap.on_track(),
     }
+
+
+def hard_stops(lap: Lap) -> list[Stop]:
+    return _hard_stops(_pedal_signals(lap))
 
 
 def brake_report(laps: list[Lap], band_ms: float = 5.0) -> BrakeReport:
@@ -98,7 +118,7 @@ def brake_report(laps: list[Lap], band_ms: float = 5.0) -> BrakeReport:
         needed = [b.corner_grip / per_pedal for b in fast]
 
     reached = braking & s["abs"] & (s["pedal"] > 0.25)
-    stops = [hit for part in parts for hit in _hard_stops(part)]
+    stops = [stop.abs_before_turn for part in parts for stop in _hard_stops(part)]
     on_brakes = s["ok"] & (s["pedal"] > 0.05)
     report = {
         "bands": bands,
@@ -114,16 +134,17 @@ def brake_report(laps: list[Lap], band_ms: float = 5.0) -> BrakeReport:
     return BrakeReport(**report, finding=_finding(**report))
 
 
-def _hard_stops(s: dict) -> list[bool]:
-    """For each stop from above 160 km/h, whether the ABS worked while still going straight."""
+def _hard_stops(s: dict) -> list[Stop]:
     on = np.concatenate([[False], s["pedal"] > 0.1, [False]])
     edges = np.flatnonzero(np.diff(on.astype(int))).reshape(-1, 2)
     out = []
     for start, end in edges:
-        if s["v"][start] < 160 / 3.6 or s["pedal"][start:end].max() < 0.3:
+        peak = float(s["pedal"][start:end].max())
+        if s["v"][start] < 160 / 3.6 or peak < 0.3:
             continue
         straight = s["lat"][start:end] < 4
-        out.append(bool((s["abs"][start:end] & straight).any()))
+        hit = bool((s["abs"][start:end] & straight).any())
+        out.append(Stop(int(start), int(end), float(s["v"][start]), peak, hit))
     return out
 
 

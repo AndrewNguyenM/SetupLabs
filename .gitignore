@@ -5,6 +5,7 @@
 *.sto
 *.htm
 *.html
+!/setuplabs/web/index.html
 *.sqlite
 
 __pycache__/
