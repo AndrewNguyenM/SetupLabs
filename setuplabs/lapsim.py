@@ -36,6 +36,8 @@ class Car:
     brake_grip: float = 1.5
     drive_grip: float = 1.4
     transfer: float = 0.18  # centre-of-gravity height / wheelbase. Assumed, not measured
+    mass: float = 1.0  # with fuel, relative to the reference
+    air: float = 1.0  # density, relative to the reference
     tyre_sink_share: float = 0.25  # part of the sink that is tyre, not spring. Assumed
 
 
@@ -121,12 +123,13 @@ def ride(car: Car, aero: AeroTable, v: np.ndarray, bump: np.ndarray):
     """Ride heights and downforce at speed. Lower means more downforce, which means lower
     still, so this settles the loop by repetition. `bump` is vertical load above gravity."""
     down_f = down_r = np.zeros(np.broadcast(v, bump).shape)
+    bump = car.mass * (bump + G) - G
     for _ in range(25):
         height_f = car.front_height - car.front_sink * (down_f + bump)
         height_r = car.rear_height - car.rear_sink * (down_r + bump)
         lift_f, lift_r = aero.lift(height_f, height_r)
-        down_f = 0.5 * down_f + 0.5 * lift_f * v**2
-        down_r = 0.5 * down_r + 0.5 * lift_r * v**2
+        down_f = 0.5 * down_f + 0.5 * lift_f * car.air * v**2
+        down_r = 0.5 * down_r + 0.5 * lift_r * car.air * v**2
     return height_f, height_r, down_f, down_r
 
 
@@ -142,8 +145,8 @@ def simulate(car: Car, aero: AeroTable, track: Track) -> Result:
     down = look(np.stack([np.broadcast_to(v, bump.shape), bump], axis=-1))
 
     share_f, share_r = car.front_share, 1 - car.front_share
-    axle_f = np.maximum(G + bump + down[..., 0], 0.5)  # load per kg on that axle
-    axle_r = np.maximum(G + bump + down[..., 1], 0.5)
+    axle_f = np.maximum(G + bump + down[..., 0] / car.mass, 0.5)  # load per kg on that axle
+    axle_r = np.maximum(G + bump + down[..., 1] / car.mass, 0.5)
     load = share_f * axle_f + share_r * axle_r
     # The axle that runs out of grip first sets the cornering limit.
     corner = car.grip * np.minimum(axle_f, axle_r)
@@ -162,11 +165,15 @@ def simulate(car: Car, aero: AeroTable, track: Track) -> Result:
 
     spare = np.sqrt(np.clip(1 - (needed / corner) ** 2, 0, 1))
     lift_total = (share_f * down[..., 0] + share_r * down[..., 1]) / v**2
-    resist = (car.drag + car.induced * lift_total) * v**2 + G * track.grade[:, None]
-    brake = np.minimum(car.brake_grip * load * spare, car.brake_force * car.pedal) + resist
+    resist = (car.drag * car.air + car.induced * lift_total) / car.mass * v**2 + G * track.grade[
+        :, None
+    ]
+    brake = (
+        np.minimum(car.brake_grip * load * spare, car.brake_force * car.pedal / car.mass) + resist
+    )
     # Rear-wheel drive: acceleration moves load to the rear, which adds grip.
     traction = car.drive_grip * share_r * axle_r / max(1 - car.drive_grip * car.transfer, 0.3)
-    drive = np.minimum(traction * spare, car.power / v) - resist
+    drive = np.minimum(traction * spare, car.power / car.mass / v) - resist
 
     speed = _passes(limit, drive, brake, step)
     after = np.roll(speed, -1)

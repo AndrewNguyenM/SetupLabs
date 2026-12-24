@@ -9,8 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from . import aero, garage61, grip, ibt, noise, optimize, setups, synthetic
-from .lap import Lap
-from .lapsim import AeroTable, Car, calibrate, lap_error
+from .lap import Lap, usable
+from .lapsim import lap_error
+from .report import analyse, fit_car
 from .store import Store
 
 
@@ -74,9 +75,11 @@ def cmd_grip(args):
 
 def cmd_noise(args):
     runs: dict[str, list[float]] = {}
+    by_run: dict[str, list[Lap]] = {}
     for lap in read_laps(args.files):
-        if lap.clean is not False:
-            runs.setdefault(lap.run_id or "one run", []).append(lap.lap_time)
+        by_run.setdefault(lap.run_id or "one run", []).append(lap)
+    for run, laps in by_run.items():
+        runs[run] = [lap.lap_time for lap in usable(laps)]
     result = noise.measure(list(runs.values()))
     print(f"Lap-to-lap noise: {result.sd:.3f} s over {result.laps} laps")
     print(f"Smallest gain 8 laps on each setup would show: {result.smallest_visible_gain(8):.2f} s")
@@ -101,6 +104,11 @@ def cmd_aero(args):
         )
     for problem in optimize.physics_problems(fits):
         print(f"Warning: {problem}")
+
+
+def cmd_analyse(args):
+    laps = read_laps([p for p in args.files if Path(p).suffix.lower() == ".ibt"])
+    print(analyse(laps, args.track))
 
 
 def cmd_demo(args):
@@ -139,35 +147,6 @@ def cmd_demo(args):
         )
 
 
-def fit_car(
-    sweep: list[Lap], fits: dict, aero_map: aero.AeroMap, fast: list[Lap], front_share=0.43
-):
-    """Builds and calibrates the simulator car. `fast` holds laps at full pace on the baseline,
-    whose run must also be part of the sweep so that its resting ride height is known."""
-    from .track import from_lap
-
-    base = fast[0].run_id
-    front_sink, front = aero.fit_ride_height(sweep, fits, "front")
-    rear_sink, rear = aero.fit_ride_height(sweep, fits, "rear")
-    table = AeroTable.from_map(aero_map)
-    lifts = []
-    for lap in sweep:
-        f, r = table.lift(*(lap.axle(a, "rideHeight", aero.SMOOTH_S) for a in aero.AXLES))
-        lifts.append(front_share * f + (1 - front_share) * r)
-    # Without a real sweep, drag from downforce cannot be told apart from plain drag.
-    swept = aero_map.spread >= optimize.MIN_SPREAD_MM
-    drag = aero.fit_drag(sweep, lifts if swept else None)
-    brakes = grip.brake_report(fast)
-    car = Car(
-        front_share=front_share, front_height=front[base], rear_height=rear[base],
-        front_sink=front_sink, rear_sink=rear_sink,
-        power=drag.power, drag=drag.drag, induced=drag.induced,
-        brake_force=brakes.decel_per_pedal or 24, pedal=brakes.peak_pedal,
-    )  # fmt: skip
-    track = from_lap(fast[0])
-    return calibrate(car, table, track, fast), track, table
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="setuplabs", description=__doc__)
     parser.add_argument("--db", default="data/setuplabs.sqlite", help="local data file")
@@ -187,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=text)
         p.add_argument("files", nargs="+")
         p.set_defaults(run_command=command)
+    p = sub.add_parser("analyse", help="everything one car's .ibt files can say about one track")
+    p.add_argument("--track", required=True, help="part of the track's name, such as Fuji")
+    p.add_argument("files", nargs="+", help=".ibt files of one car, from any track")
+    p.set_defaults(run_command=cmd_analyse)
     sub.add_parser("demo", help="run the full method on made-up data").set_defaults(
         run_command=cmd_demo
     )

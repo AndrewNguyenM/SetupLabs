@@ -96,7 +96,29 @@ def test_abs_in_a_straight_line_means_the_tyres_are_the_limit():
     lap = synthetic.lap(car=replace(synthetic.CAR, brake_force=15, pedal=0.8))
     hard = lap.data["Brake"] > 0.7
     lap.data.loc[hard & (np.arange(len(hard)) % 4 == 0), "ABSActive"] = True
-    assert "tyres are at their limit" in grip.brake_report([lap]).finding
+    report = grip.brake_report([lap])
+    assert report.stops_on_abs > 0.5 and "tyres are at their limit" in report.finding
+
+
+def test_abs_in_few_stops_points_at_the_driver_not_the_brakes():
+    lap = synthetic.lap(car=replace(synthetic.CAR, brake_force=15, pedal=0.8))
+    first = lap.data["LapDistPct"] < 0.2
+    lap.data.loc[(lap.data["Brake"] > 0.7) & first, "ABSActive"] = True
+    report = grip.brake_report([lap])
+    assert 0 < report.stops_on_abs < 0.5 and "strong enough" in report.finding
+
+
+def test_springs_are_shared_across_setups_fuel_and_air():
+    """The pooled fit has to undo known differences instead of blaming the springs for them."""
+    laps = []
+    for i, (height, rate) in enumerate([(0, 200.0), (5, 200.0), (0, 220.0), (5, 220.0)]):
+        lap = synthetic.lap(Change(front_height=height), f"r{i}", seed=i)
+        lap.data[["LFshockDefl", "RFshockDefl"]] *= 200.0 / rate
+        lap.springs = {"front": rate}
+        laps.append(lap)
+    fit = aero.fit_axle(laps, "front")
+    assert fit.spring_rate == 210
+    assert fit.mm_per_load == pytest.approx(synthetic.SPRING["front"] * 200 / 210, rel=0.05)
 
 
 def test_sampled_maps_differ_but_stay_near_the_mean(aero_map):

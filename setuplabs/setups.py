@@ -77,6 +77,13 @@ class Setup:
                 return s
         raise KeyError(f"{section} / {name}")
 
+    def number(self, section: str, name: str) -> float | None:
+        """A value by the last part of its section, such as LeftFront, or None if absent."""
+        for s in self.settings:
+            if s.section.split(" / ")[-1] == section and s.name == name:
+                return s.number
+        return None
+
     def diff(self, other: Setup) -> list[tuple[str, str, str, str]]:
         """(section, setting, this value, other value) for each garage value that differs."""
         mine = {(s.section, s.name): s.text for s in self.settings if not s.is_reading}

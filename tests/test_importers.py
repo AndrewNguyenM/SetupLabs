@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from setuplabs import garage61, ibt, setups, synthetic
+from setuplabs.lap import usable
 from setuplabs.store import Store
 
 LAP_ID = "01ABCDEFGHJKMNPQRSTVWXYZ00"
@@ -117,7 +118,10 @@ WeekendInfo:
  TrackAirTemp: 20.00 C
 
 DriverInfo:
+ - CarIdx: 7
+   ClassPosition: 1
  DriverCarIdx: 7
+ DriverCarFuelKgPerLtr: 0.750
  DriverSetupName: base.sto
  Drivers:
  - CarIdx: 3
@@ -125,7 +129,7 @@ DriverInfo:
    CarScreenName: Other Car
  - CarIdx: 7
    UserName: José, [x
-   CarScreenName: Test GT3
+   CarScreenName: "Test GT3"
 
 CarSetup:
  UpdateCount: 3
@@ -134,7 +138,17 @@ CarSetup:
    ArbBlades: 3
    ToeIn: -1/16 in
   LeftFront:
+   CornerWeight: 3000 N
    SpringRate: 200 N/mm
+  RightFront:
+   CornerWeight: 3000 N
+  LeftRear:
+   CornerWeight: 3500 N
+   SpringRate: 250 N/mm
+  RightRear:
+   CornerWeight: 3500 N
+  Rear:
+   RearWingAngle: 7.5 degrees
 ...
 """
 
@@ -150,6 +164,7 @@ def ibt_session():
         "Speed": np.full(n, 50, "f4"), "VertAccel": np.full(n, 9.81, "f4"),
         "OnPitRoad": lap == 0, "PlayerTrackSurface": np.where((lap == 2) & (pct > 0.5), 0, 3).astype("i4"),
         "FuelLevel": np.linspace(50, 40, n).astype("f4"),
+        "AirDensity": np.full(n, 1.17 * 0.95, "f4"), "BrakeABSactive": lap == 1,
     }  # fmt: skip
     return data
 
@@ -168,6 +183,20 @@ def test_ibt(tmp_path):
     assert [lap.lap_time for lap in laps] == pytest.approx([1 / 0.0013 / 60] * 2, abs=0.001)
     assert [lap.clean for lap in laps] == [True, False]
     assert laps[0].extra["fuel_l"] < 50
+    first = laps[0]
+    assert (first.wing, first.springs) == (7.5, {"front": 200, "rear": 250})
+    assert first.air == pytest.approx(0.95) and first.front_share == pytest.approx(6 / 13)
+    assert 0.98 < first.mass < 1
+    assert first.data["ABSActive"].all() and not laps[1].data["ABSActive"].any()
+
+
+def test_usable_laps_allow_a_wheel_wide_but_not_a_pit_stop_or_a_slow_lap():
+    laps = [synthetic.lap(number=i) for i in range(5)]
+    laps[1].data.loc[:20, "PositionType"] = 0
+    laps[2].data["OnPitRoad"] = laps[2].data["LapDistPct"] > 0.98
+    laps[3].lap_time *= 1.05
+    laps[4].data.loc[:2000, "PositionType"] = 0
+    assert [lap.lap_number for lap in usable(laps)] == [0, 1]
 
 
 def test_ibt_rejects_other_files(tmp_path):

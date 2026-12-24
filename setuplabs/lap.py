@@ -16,6 +16,8 @@ from scipy.ndimage import uniform_filter1d
 
 G = 9.81
 ON_TRACK = 3
+REFERENCE_AIR = 1.17
+REFERENCE_FUEL_L = 55.0
 
 BASIC_CHANNELS = (
     "Speed",
@@ -43,6 +45,13 @@ class Lap:
     rate: float = 60.0
     clean: bool | None = None
     source: str = ""
+    # What the lap was driven with and in. The defaults mean "unknown, assume no difference".
+    setup_id: str = ""
+    air: float = 1.0  # density relative to 1.17 kg/m³
+    mass: float = 1.0  # car and fuel relative to the car with REFERENCE_FUEL_L on board
+    wing: float | None = None  # rear wing angle in degrees
+    front_share: float | None = None  # of the weight at rest
+    springs: dict[str, float] = field(default_factory=dict)  # N/mm by axle
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -75,6 +84,25 @@ class Lap:
         if "PositionType" not in self.data:
             return np.ones(len(self.data), dtype=bool)
         return self.data["PositionType"].to_numpy() == ON_TRACK
+
+
+def usable(laps: list[Lap], pace: float = 0.02, off_track: float = 0.02) -> list[Lap]:
+    """Laps driven at full pace, with no pit visit: within `pace` of the run's quickest quarter.
+
+    iRacing marks a sample as off track when a wheel runs a little wide, so a few such
+    samples are allowed. Requiring none would throw away most real laps.
+    """
+    whole = [
+        lap
+        for lap in laps
+        if (~lap.on_track()).mean() <= off_track
+        and not ("OnPitRoad" in lap.data and lap.data["OnPitRoad"].any())
+    ]
+    if not whole:
+        return []
+    times = sorted(lap.lap_time for lap in whole)
+    typical = times[len(times) // 4]
+    return [lap for lap in whole if lap.lap_time <= typical * (1 + pace)]
 
 
 def summarise(lap: Lap) -> dict:

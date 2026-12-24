@@ -1,7 +1,7 @@
 """Reads iRacing .ibt telemetry: every lap in the file and the setup they were driven on.
 
 The byte layout follows iRacing's SDK header as implemented by the open-source pyirsdk.
-It has only been tested on files this project generates, not yet on one from iRacing.
+Checked on 33 files recorded by iRacing in late 2026.
 """
 
 from __future__ import annotations
@@ -15,11 +15,13 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from .lap import ON_TRACK, Lap
+from .lap import ON_TRACK, REFERENCE_AIR, REFERENCE_FUEL_L, Lap
 from .setups import Setup, from_nested
 
 _TYPES = {0: "S1", 1: "?", 2: "<i4", 3: "<u4", 4: "<f4", 5: "<f8"}
 _VAR_HEADER_SIZE = 144
+# iRacing's names for channels that Garage61 calls something else.
+_ALIASES = {"BrakeABSactive": "ABSActive", "PlayerTrackSurface": "PositionType"}
 
 
 @dataclass
@@ -30,6 +32,7 @@ class IbtFile:
     car: str
     track: str
     source: str
+    fuel_density: float = 0.75  # kg per litre
 
     def laps(self) -> list[Lap]:
         """Complete laps only: the out-lap and an unfinished last lap are dropped."""
@@ -51,8 +54,7 @@ class IbtFile:
             clean = True
             if "OnPitRoad" in part:
                 clean &= not part["OnPitRoad"].any()
-            if "PlayerTrackSurface" in part:
-                part = part.rename(columns={"PlayerTrackSurface": "PositionType"})
+            if "PositionType" in part:
                 clean &= bool((part["PositionType"] == ON_TRACK).all())
             number = int(part["Lap"].iloc[len(part) // 2]) if "Lap" in part else i + 1
             fuel = float(part["FuelLevel"].iloc[0]) if "FuelLevel" in part else None
@@ -68,10 +70,34 @@ class IbtFile:
                     rate=self.rate,
                     clean=clean,
                     source=self.source,
+                    **self._conditions(part, fuel),
                     extra={} if fuel is None else {"fuel_l": fuel},
                 )
             )
         return laps
+
+    def _conditions(self, part: pd.DataFrame, fuel: float | None) -> dict:
+        out = {}
+        if "AirDensity" in part:
+            out["air"] = float(part["AirDensity"].median()) / REFERENCE_AIR
+        if not self.setup:
+            return out
+        out["setup_id"] = self.setup.setup_id
+        out["springs"] = {
+            axle: rate
+            for axle, corner in (("front", "LeftFront"), ("rear", "LeftRear"))
+            if (rate := self.setup.number(corner, "SpringRate")) is not None
+        }
+        out["wing"] = self.setup.number("Rear", "RearWingAngle")
+        weights = [
+            self.setup.number(corner, "CornerWeight")
+            for corner in ("LeftFront", "RightFront", "LeftRear", "RightRear")
+        ]
+        if fuel is not None and None not in weights:
+            burnt = (REFERENCE_FUEL_L - fuel) * self.fuel_density
+            out["front_share"] = (weights[0] + weights[1]) / sum(weights)
+            out["mass"] = 1 - burnt / (sum(weights) / 9.81)
+        return out
 
 
 def load(path: str | Path) -> IbtFile:
@@ -95,7 +121,7 @@ def load(path: str | Path) -> IbtFile:
     row = np.dtype({"names": names, "formats": formats, "offsets": offsets, "itemsize": row_len})
     # Count the rows from the file size: the header's own count is wrong after a crash.
     rows = np.frombuffer(raw, row, count=(len(raw) - data_at) // row_len, offset=data_at)
-    data = pd.DataFrame({n: rows[n] for n in names})
+    data = pd.DataFrame({_ALIASES.get(n, n): rows[n] for n in names})
 
     info = raw[info_at : info_at + info_len].split(b"\0")[0].decode("cp1252", errors="replace")
     weekend = _section(info, "WeekendInfo")
@@ -107,9 +133,22 @@ def load(path: str | Path) -> IbtFile:
     setup = None
     if tree:
         setup = from_nested(
-            tree, car=car, track=track, name=name[1].strip() if name else "", source=Path(path).name
+            tree,
+            car=car,
+            track=track,
+            name=name[1].strip().strip('"') if name else "",
+            source=Path(path).name,
         )
-    return IbtFile(data, float(rate), setup, car, track, Path(path).name)
+    density = re.search(r"^ *DriverCarFuelKgPerLtr: *([\d.]+)", info, re.MULTILINE)
+    return IbtFile(
+        data,
+        float(rate),
+        setup,
+        car,
+        track,
+        Path(path).name,
+        float(density[1]) if density else 0.75,
+    )
 
 
 def _section(info: str, name: str) -> dict:
@@ -126,8 +165,9 @@ def _player_car(info: str) -> str:
     index = re.search(r"^ *DriverCarIdx: *(\d+)", info, re.MULTILINE)
     if not index:
         return ""
-    entry = re.search(
-        rf"^ *- CarIdx: *{index[1]}\s*$(.*?)(?=^ *- CarIdx:|\Z)", info, re.MULTILINE | re.DOTALL
-    )
-    car = entry and re.search(r"^ *CarScreenName: *(.*)$", entry[1], re.MULTILINE)
-    return car[1].strip() if car else ""
+    # Other blocks list the same car numbers, so take the entry that names a car.
+    for entry in re.split(r"^ *- (?=CarIdx:)", info, flags=re.MULTILINE)[1:]:
+        car = re.search(r"^ *CarScreenName: *(.*)$", entry, re.MULTILINE)
+        if car and re.match(rf"CarIdx: *{index[1]}\s*$", entry, re.MULTILINE):
+            return car[1].strip().strip('"')
+    return ""

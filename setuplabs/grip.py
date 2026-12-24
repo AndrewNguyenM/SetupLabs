@@ -20,7 +20,7 @@ from .lap import Lap
 SMOOTH_S = 0.25
 MIN_SAMPLES = 20
 FAST = 140 / 3.6
-REACHES_LIMIT = 0.05  # share of hard braking on the ABS that shows the driver finds the limit
+REACHES_LIMIT = 0.5  # share of hard stops that must reach the ABS before the car turns in
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,8 @@ class BrakeReport:
     bands: list[Band]
     peak_pedal: float
     abs_share: float  # of the time on the brakes
-    straight_abs_share: float  # of firm straight-line braking above 140 km/h
+    stops_on_abs: float  # share of hard stops where the ABS worked before the car turned in
+    pedal_at_abs: float | None  # pedal pressed when it did
     decel_per_pedal: float | None  # m/s² from the tyres for a full pedal, before ABS
     pedal_for_full_grip: float | None  # may be above 1: the pedal cannot get there
     finding: str
@@ -96,38 +97,61 @@ def brake_report(laps: list[Lap], band_ms: float = 5.0) -> BrakeReport:
         fast = [b for b in bands if b.low_kmh >= FAST * 3.6]
         needed = [b.corner_grip / per_pedal for b in fast]
 
-    hard = braking & (s["pedal"] > 0.25) & (s["v"] >= FAST)
+    reached = braking & s["abs"] & (s["pedal"] > 0.25)
+    stops = [hit for part in parts for hit in _hard_stops(part)]
     on_brakes = s["ok"] & (s["pedal"] > 0.05)
     report = {
         "bands": bands,
         "peak_pedal": float(max(lap.channel("Brake").max() for lap in laps)),
         "abs_share": float(s["abs"][on_brakes].mean()) if on_brakes.any() else 0.0,
-        "straight_abs_share": float(s["abs"][hard].mean()) if hard.any() else 0.0,
+        "stops_on_abs": float(np.mean(stops)) if stops else 0.0,
+        "pedal_at_abs": float(np.median(s["pedal"][reached]))
+        if reached.sum() >= MIN_SAMPLES
+        else None,
         "decel_per_pedal": per_pedal,
         "pedal_for_full_grip": float(np.median(needed)) if needed else None,
     }
     return BrakeReport(**report, finding=_finding(**report))
 
 
+def _hard_stops(s: dict) -> list[bool]:
+    """For each stop from above 160 km/h, whether the ABS worked while still going straight."""
+    on = np.concatenate([[False], s["pedal"] > 0.1, [False]])
+    edges = np.flatnonzero(np.diff(on.astype(int))).reshape(-1, 2)
+    out = []
+    for start, end in edges:
+        if s["v"][start] < 160 / 3.6 or s["pedal"][start:end].max() < 0.3:
+            continue
+        straight = s["lat"][start:end] < 4
+        out.append(bool((s["abs"][start:end] & straight).any()))
+    return out
+
+
 def _finding(
-    bands, peak_pedal, abs_share, straight_abs_share, decel_per_pedal, pedal_for_full_grip
+    bands, peak_pedal, abs_share, stops_on_abs, pedal_at_abs, decel_per_pedal, pedal_for_full_grip
 ) -> str:
     used = [b.used for b in bands if b.used is not None and b.low_kmh >= FAST * 3.6]
     if not used or pedal_for_full_grip is None:
         return "Not enough hard braking and cornering at the same speeds to judge the brakes."
     share = float(np.median(used))
     start = f"Braking reaches about {share:.0%} of the cornering grip."
+    if stops_on_abs >= REACHES_LIMIT:
+        return (
+            f"{start} The ABS already works in {stops_on_abs:.0%} of hard stops before the car turns "
+            "in, so the tyres are at their limit there and more brake force would not help much."
+        )
     if share >= 0.92:
         return f"{start} The brakes are not holding the car back."
-    if straight_abs_share > REACHES_LIMIT:
-        return (
-            f"{start} The ABS already works for {straight_abs_share:.0%} of hard straight-line "
-            "braking, so the tyres are at their limit there and more brake force would not help much."
-        )
     start += (
-        f" The ABS works for {straight_abs_share:.0%} of hard straight-line braking, "
+        f" The ABS works in {stops_on_abs:.0%} of hard stops before the car turns in, "
         "so there may be grip to spare."
     )
+    if pedal_at_abs is not None and pedal_at_abs < 0.9:
+        return (
+            f"{start} When it does work, the pedal is at about {pedal_at_abs:.0%}, so the brakes are "
+            "strong enough. Pressing to that point sooner is the first thing to try. Smaller master "
+            "cylinders would only make the pedal lighter."
+        )
     if pedal_for_full_grip > 1:
         return f"{start} Even a full pedal would not reach it. Smaller master cylinders are worth testing."
     return (

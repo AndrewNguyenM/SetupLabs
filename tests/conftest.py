@@ -1,7 +1,7 @@
 import pytest
 
 from setuplabs import aero, synthetic
-from setuplabs.cli import fit_car
+from setuplabs.report import fit_car
 
 
 @pytest.fixture(scope="session")
