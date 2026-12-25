@@ -86,6 +86,11 @@ class Lap:
         return self.data["PositionType"].to_numpy() == ON_TRACK
 
 
+def lap_position(lap: Lap) -> np.ndarray:
+    """The share of the lap driven at each sample, never going backwards."""
+    return np.maximum.accumulate(lap.channel("LapDistPct"))
+
+
 def usable(laps: list[Lap], pace: float = 0.02, off_track: float = 0.02) -> list[Lap]:
     """Laps driven at full pace, with no pit visit: within `pace` of the run's quickest quarter.
 

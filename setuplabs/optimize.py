@@ -53,11 +53,24 @@ class Evidence:
 
 
 @dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool | None  # None: it does not apply, or an earlier check already failed
+    note: str  # what was measured, in a few words
+    reasons: tuple[str, ...] = ()  # why it failed, in full
+
+
+@dataclass(frozen=True)
 class Advice:
     change: Change  # what the search liked best, even if it was rejected
     gain: float
     gain_low: float  # the gain is at least this with 80% confidence, given the aero map
-    reasons: list[str]  # why not. Empty means the change is worth a test drive
+    checks: list[Check]
+
+    @property
+    def reasons(self) -> list[str]:
+        """Why not. Empty means the change is worth a test drive."""
+        return [reason for check in self.checks for reason in check.reasons]
 
     @property
     def test_it(self) -> bool:
@@ -132,33 +145,94 @@ def recommend(
     ]
     gain_low = float(min(np.quantile(gains, 1 - CONFIDENCE), gain))
 
-    reasons = physics_problems(evidence.axle_fits)
-    needed = max(MIN_GAIN, evidence.lap_noise)
-    if gain < needed:
-        reasons.append(
-            f"the predicted gain of {gain:.2f} s is below the {needed:.2f} s your laps can show"
+    unsupported = 0.0
+    if _moves_the_car(change):
+        unsupported = _unsupported(changed, table, aero, track)
+    checks = _checks(change, gain, gain_low, unsupported, aero.spread, evidence)
+    return Advice(change, gain, gain_low, checks)
+
+
+def _moves_the_car(change: Change) -> bool:
+    """Anything but the brakes changes the ride height, and so relies on the aero map."""
+    return any(astuple(change)[:4])
+
+
+def _checks(
+    change: Change,
+    gain: float,
+    gain_low: float,
+    unsupported: float,
+    spread: float,
+    evidence: Evidence,
+) -> list[Check]:
+    def check(name: str, passed: bool, note: str, reason: str) -> Check:
+        return Check(name, bool(passed), note, () if passed else (reason,))
+
+    problems = physics_problems(evidence.axle_fits)
+    out = [
+        Check(
+            "The spring readings make sense",
+            not problems,
+            f"{len(problems)} problem{'s' * (len(problems) > 1)}" if problems else "",
+            tuple(problems),
         )
-    elif gain_low < needed:
-        reasons.append(
+    ]
+
+    needed = max(MIN_GAIN, evidence.lap_noise)
+    enough = gain >= needed
+    out.append(
+        check(
+            f"The gain is bigger than the {needed:.2f} s your laps can show",
+            enough,
+            f"{gain:.2f} s",
+            f"the predicted gain of {gain:.2f} s is below the {needed:.2f} s your laps can show",
+        )
+    )
+    name = "The gain holds on other possible downforce maps"
+    if enough:
+        reason = (
             f"the gain could be as small as {gain_low:.2f} s, given what is unknown about the aero"
         )
-    if not evidence.unseen_errors:
-        reasons.append("the simulator has not been checked on a session it has not seen")
-    elif max(map(abs, evidence.unseen_errors)) > MAX_UNSEEN_ERROR:
+        out.append(check(name, gain_low >= needed, f"at least {gain_low:.2f} s", reason))
+    else:
+        out.append(Check(name, None, "Not reached"))
+
+    name = f"The simulator is within {MAX_UNSEEN_ERROR:.1f} s on other sessions"
+    if evidence.unseen_errors:
         worst = max(map(abs, evidence.unseen_errors))
-        reasons.append(f"the simulator was {worst:.2f} s wrong on a session it had not seen")
-    if any(astuple(change)[:4]):  # anything but brakes moves the ride height
-        if aero.spread < MIN_SPREAD_MM:
-            reasons.append(
-                f"front and rear ride heights only moved {aero.spread:.1f} mm independently, "
-                f"and the aero map needs {MIN_SPREAD_MM:.0f} mm"
-            )
-        if _unsupported(changed, table, aero, track) > MAX_UNSUPPORTED:
-            reasons.append("it runs at ride heights that have not been driven")
-    for past in evidence.tested:
-        if past.gain < 0 and _similar(past.change, change):
-            reasons.append(f"a similar setup was already driven and was {-past.gain:.2f} s slower")
-    return Advice(change, gain, gain_low, reasons)
+        reason = f"the simulator was {worst:.2f} s wrong on a session it had not seen"
+        out.append(check(name, worst <= MAX_UNSEEN_ERROR, f"{worst:.2f} s off", reason))
+    else:
+        reason = "the simulator has not been checked on a session it has not seen"
+        out.append(check(name, False, "no other session", reason))
+
+    moved = f"Front and rear heights moved {MIN_SPREAD_MM:.0f} mm independently"
+    driven = "You have driven at those ride heights"
+    if _moves_the_car(change):
+        reason = (
+            f"front and rear ride heights only moved {spread:.1f} mm independently, "
+            f"and the aero map needs {MIN_SPREAD_MM:.0f} mm"
+        )
+        out.append(check(moved, spread >= MIN_SPREAD_MM, f"{spread:.1f} mm", reason))
+        reason = "it runs at ride heights that have not been driven"
+        note = "" if unsupported <= MAX_UNSUPPORTED else f"{unsupported:.0%} is new"
+        out.append(check(driven, unsupported <= MAX_UNSUPPORTED, note, reason))
+    else:
+        out += [Check(moved, None, "Not needed"), Check(driven, None, "Not needed")]
+
+    slower = [p for p in evidence.tested if p.gain < 0 and _similar(p.change, change)]
+    out.append(
+        Check(
+            "No similar setup was already slower",
+            not slower if evidence.tested else None,
+            f"{len(slower)} slower" if slower else "" if evidence.tested else "No tests yet",
+            tuple(
+                f"a similar setup was already driven and was {-past.gain:.2f} s slower"
+                for past in slower
+            ),
+        )
+    )
+    return out
 
 
 def _drop_idle_parts(change: Change, car: Car, table: AeroTable, track: Track) -> Change:

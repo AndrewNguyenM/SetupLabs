@@ -19,6 +19,9 @@ setuplabs = "setuplabs.cli:main"
 [tool.setuptools]
 packages = ["setuplabs"]
 
+[tool.setuptools.package-data]
+setuplabs = ["web/*"]
+
 [tool.ruff]
 line-length = 100
 
