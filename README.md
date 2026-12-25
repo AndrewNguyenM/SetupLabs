@@ -38,7 +38,8 @@ If Windows says it can't find `setuplabs`, use `python -m setuplabs.cli app` ins
 It opens in your browser and lists every `.ibt` file in iRacing's telemetry folder. Pick a car and a
 track, then press Analyze. That usually takes a minute or two the first time and is remembered after that.
 
-- **Result**: what to do, a replay of your best lap, and how you use the brakes in each zone.
+- **Result**: what to do, a replay of your best lap, where you lose time corner by corner against your
+  own best passes, and how you use the brakes in each zone.
 - **Laps**: any lap against your best, as charts or as a race on the map.
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
 - **Files**: what you have driven. Files from elsewhere can be added here.

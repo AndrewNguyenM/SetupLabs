@@ -23,7 +23,7 @@ let leave = () => {};
 let visit = 0;
 
 async function show() {
-  const name = location.hash.slice(2) || (pick.get() ? 'result' : 'files');
+  const name = location.hash.slice(2).split('?')[0] || (pick.get() ? 'result' : 'files');
   const screen = TITLES[name] ? name : 'files';
   const mine = ++visit;
   const current = () => mine === visit;
@@ -45,7 +45,7 @@ async function show() {
     return;
   }
   const result = await waitFor(chosen, current);
-  if (result && current()) leave = SCREENS[screen](page, result) ?? leave;
+  if (result && current()) leave = SCREENS[screen](page, result, new URLSearchParams(location.hash.split('?')[1])) ?? leave;
 }
 
 /** Shows how the analysis is going until there is a result. Gives up if the person leaves. */

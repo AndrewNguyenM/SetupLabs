@@ -5,11 +5,13 @@ import time
 from urllib.parse import urlencode
 
 import numpy as np
+import pandas as pd
 import pytest
 from test_importers import INFO, ibt_session, write_ibt
 
 from setuplabs import report, results, synthetic
 from setuplabs.app import Server
+from setuplabs.corners import find_losses
 from setuplabs.lapsim import Change
 from setuplabs.library import Library
 from setuplabs.setups import from_nested
@@ -130,9 +132,38 @@ def test_every_lap_and_zone_can_be_drawn(drawn):
     assert [len(zone["pedal"]) for zone in found["zones"]] == [4] * len(found["zones"])
     assert all(zone["count"] == 4 for zone in found["zones"])
     assert found["stops"]["count"] == 4 * len(found["zones"]) + found["stops"]["elsewhere"]
+    assert len(found["losses"]["corners"][0]["laps"]) == 4
     # One sample of ABS is shorter than the plot's spacing and must still show.
     hits = [(zone["hits"], sum(map(any, zone["abs"]))) for zone in found["zones"]]
     assert hits[0] == (1, 1) and set(hits[1:]) == {(0, 0)}
+
+
+def test_losses_are_measured_against_the_best_clean_pass():
+    laps = [synthetic.lap(number=i, seed=i) for i in range(4)]
+    slow = laps[1].data["LapDistPct"].between(0.61, 0.62)  # beside the corner at 0.63
+    dawdle = laps[1].data[slow]
+    laps[1].data = pd.concat([laps[1].data[: slow.idxmax()], dawdle, laps[1].data[slow.idxmax() :]])
+    laps[1].data = laps[1].data.sort_values("LapDistPct", ignore_index=True)
+    extra = len(dawdle) / laps[1].rate
+    laps[1].lap_time += extra
+    found = find_losses(laps)
+    assert [c.start for c in found.corners[1:]] == [c.end for c in found.corners[:-1]]
+    assert found.corners[0].start == 0 and found.corners[-1].end == 1
+    where = next(c for c in found.corners if c.start < 0.615 < c.end)
+    assert where.losses[1] == pytest.approx(extra, abs=0.03)
+    assert where.typical < 0.03 and sum(c.losses[1] for c in found.corners) == pytest.approx(
+        extra, abs=0.1
+    )
+    assert found.ideal == pytest.approx(min(lap.lap_time for lap in laps), abs=0.05)
+
+    # A lap that ran wide can't be the one to copy.
+    first = laps[where.quickest]
+    first.data.loc[
+        first.data["LapDistPct"].between(where.start + 0.01, where.end), "PositionType"
+    ] = 0
+    again = next(c for c in find_losses(laps).corners if c.start == where.start)
+    assert again.wide[where.quickest] and again.quickest != where.quickest
+    assert find_losses(laps[:2]) is None
 
 
 def test_checks_and_reasons_agree(drawn):

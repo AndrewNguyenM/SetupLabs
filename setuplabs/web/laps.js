@@ -6,12 +6,14 @@ const SPEED_UP = 6;
 const CAMERA = 200; // width of the map shown while racing, out of 1000
 const LOSS_SHARE = 1 / 12; // length of the stretch marked as the biggest loss
 
-export function showLaps(page, r) {
+export function showLaps(page, r, asked) {
   const n = r.laps[r.best].clock.length;
   const best = r.laps[r.best];
   const others = r.laps.map((_, i) => i).filter((i) => i !== r.best).sort((a, b) => r.laps[a].time - r.laps[b].time);
   // Start on a typical lap rather than the slowest or a near copy of the best.
   const state = { lap: others[others.length >> 1] ?? r.best, at: Math.floor(n * 0.13) };
+  if (r.laps[asked.get('lap') ?? -1]) state.lap = Number(asked.get('lap'));
+  if (asked.has('at')) state.at = clamp(Math.floor(Number(asked.get('at')) * n) || 0, 0, n - 1);
   let frame = 0;
 
   draw(page, html`<section class="first"><p class="where">${r.car} at ${shortTrack(r.track)}</p>

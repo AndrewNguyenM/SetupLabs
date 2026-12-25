@@ -2,13 +2,14 @@ import {
   count, draw, html, indexAt, lapTime, line, listed, metres, outline, pointAt, sampleAt,
   sentence, shortTrack, signed,
 } from './common.js';
+import { lossSection, runLosses } from './losses.js';
 
 const SPEED_UP = 6; // the replay runs this many times faster than the lap
 const LIGHTS_S = 2.1;
 
 export function showResult(page, r) {
   const state = { zone: 0, race: false, at: null };
-  draw(page, html`${hero(r)}${facts(r)}${braking(r)}${rideHeight(r)}`);
+  draw(page, html`${hero(r)}${facts(r)}${lossSection(r)}${braking(r)}${rideHeight(r)}`);
   const $ = (selector) => page.querySelector(selector);
   const $$ = (selector) => [...page.querySelectorAll(selector)];
 
@@ -24,8 +25,8 @@ export function showResult(page, r) {
       const on = Number(el.dataset.zone) === state.zone;
       if (el.matches('path')) el.classList.toggle('on', on); else el.setAttribute('aria-pressed', String(on));
     }
-    draw($('.chart'), zoneChart(r, state.zone));
-    const plot = $('.plot');
+    draw($('#zone'), zoneChart(r, state.zone));
+    const plot = $('#zone .plot');
     plot.addEventListener('pointermove', (e) => showTip(r, state, plot, sampleAt(e, r.zones[state.zone].pedal[0].length)));
     plot.addEventListener('pointerleave', () => showTip(r, state, plot, null));
   };
@@ -35,6 +36,8 @@ export function showResult(page, r) {
     }
     showZone();
   }
+  runLosses(page, r);
+  $('#to-losses')?.addEventListener('click', () => $('#losses').scrollIntoView());
   $('#to-braking')?.addEventListener('click', () => $('#braking').scrollIntoView());
   return r.map ? replay(r, $, $$) : undefined;
 }
@@ -47,8 +50,10 @@ function verdict(r) {
   }
   if (r.ideas.length) {
     const tried = listed(r.ideas.map((idea) => idea.name.toLowerCase()));
-    const brakes = r.brakes?.timeToFind ? ' You may find time in how you brake instead.' : '';
-    return ['Keep your setup.', `It tried changes to ${tried}. None is proven faster on your laps.${brakes}`];
+    const spare = r.losses ? r.laps[r.best].time - r.losses.ideal : 0;
+    const instead = spare >= 0.1 ? ` Your own best corners add up to a lap ${spare.toFixed(2)}\u00a0s quicker, so look there first.`
+      : r.brakes?.timeToFind ? ' You may find time in how you brake instead.' : '';
+    return ['Keep your setup.', `It tried changes to ${tried}. None is proven faster on your laps.${instead}`];
   }
   return ['Too little to go on yet.', `It can't judge the setup yet. ${sentence(r.problem ?? 'this car has no settings it can judge')}`];
 }
@@ -58,7 +63,8 @@ function hero(r) {
   return html`<section class="hero"><div class="words">
     <p class="where">${r.car} at ${shortTrack(r.track)} <a href="#/files">Change</a></p>
     <h1>${title}</h1><p class="lede">${text}</p>
-    <div class="actions">${r.zones.length > 0 && html`<button class="go" id="to-braking">See your braking</button>`}
+    <div class="actions">${r.losses ? html`<button class="go" id="to-losses">See where time goes</button>`
+      : r.zones.length > 0 && html`<button class="go" id="to-braking">See your braking</button>`}
     <a class="open" href="#/setup">${r.ideas.some((idea) => idea.testIt) ? 'See the checks' : 'Why no change?'}</a></div>
     </div>${r.map && trackMap(r)}</section>`;
 }
@@ -174,7 +180,7 @@ function braking(r) {
     <span class="bar" aria-hidden="true"><span class="${(absEver ? z.hits : z.peak) > 0 ? 'hot' : ''}" style="width:${absEver ? (z.hits / z.count) * 100 : z.peak}%"></span></span></span></button>`)}
     <p class="small soft" style="margin-top:14px">${absEver ? 'Stops where the ABS worked before turn-in.' : 'Typical peak pedal.'} A hard stop starts above 160 km/h.
     ${elsewhere > 0 && `${count(elsewhere, 'stop')} elsewhere on the lap ${elsewhere === 1 ? 'is' : 'are'} not shown.`}</p></div>
-    <div class="chart"></div></div></section>`;
+    <div class="chart" id="zone"></div></div></section>`;
 }
 
 function zoneChart(r, index) {

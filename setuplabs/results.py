@@ -7,8 +7,9 @@ from datetime import date
 
 import numpy as np
 
+from .corners import find_losses, time_at
 from .grip import REACHES_LIMIT, hard_stops
-from .lap import Lap
+from .lap import Lap, lap_position
 from .lapsim import Change
 from .noise import race_score
 from .optimize import MAX_UNSEEN_ERROR, MIN_SPREAD_MM, Advice
@@ -48,6 +49,7 @@ def payload(study: Study, setup: Setup | None = None) -> dict:
         "zones": zones,
         "stops": _stops(laps, elsewhere),
         "brakes": _brakes(study, setup),
+        "losses": _losses(laps, length),
         "race": _race(study),
         "noise": study.noise.sd if study.noise else None,
         "ideas": [_idea(name, advice) for name, advice in study.ideas.items()],
@@ -82,24 +84,16 @@ def _setup_name(setup: Setup | None) -> str:
     return re.split(r"[\\/]", setup.name)[-1] if setup else ""
 
 
-def _lap_position(lap: Lap) -> np.ndarray:
-    return np.maximum.accumulate(lap.channel("LapDistPct"))
-
-
 def _trace(lap: Lap, points: int) -> dict:
     """The lap at evenly spaced positions, so that any two laps can be compared."""
-    where = _lap_position(lap)
+    where = lap_position(lap)
     grid = np.arange(points) / points
-    clock = np.arange(len(where)) / lap.rate
-    # The first sample is already a little past the line.
-    clock += where[0] * lap.distance()[-1] / max(lap.channel("Speed")[0], 5)
-    time = np.interp(grid, [0, *where, 1], [0, *np.minimum(clock, lap.lap_time), lap.lap_time])
 
     def at(values, digits):
         return np.interp(grid, where, values).round(digits).tolist()
 
     return {
-        "clock": time.round(3).tolist(),
+        "clock": time_at(lap, grid).round(3).tolist(),
         "speed": at(lap.channel("Speed") * 3.6, 1),
         "brake": at(lap.channel("Brake") * 100, 0),
         "throttle": at(lap.channel("Throttle") * 100, 0),
@@ -110,7 +104,7 @@ def _map(lap: Lap, points: int) -> dict | None:
     """The track outline, turned so that its longest side lies flat."""
     if not {"Lat", "Lon"} <= set(lap.data):
         return None
-    where, grid = _lap_position(lap), np.arange(points) / points
+    where, grid = lap_position(lap), np.arange(points) / points
     lat, lon = (np.interp(grid, where, lap.channel(name)) for name in ("Lat", "Lon"))
     if np.ptp(lat) == 0 or np.ptp(lon) == 0:
         return None
@@ -137,7 +131,7 @@ def _zones(laps: list[Lap], length: float) -> tuple[list[dict], int]:
     """Groups hard stops by where they start. Also counts the stops that fit no group."""
     found = []
     for i, lap in enumerate(laps):
-        where = _lap_position(lap)
+        where = lap_position(lap)
         found += [(float(where[s.start]), float(where[s.end - 1]), i, s) for s in hard_stops(lap)]
     if not found:
         return [], 0
@@ -158,7 +152,7 @@ def _zone(group: list[tuple], laps: list[Lap], length: float) -> dict:
     edges = np.linspace(start, end, ZONE_POINTS + 1)
     pedals, abs_on = [], []
     for lap in laps:
-        where = _lap_position(lap)
+        where = lap_position(lap)
         pedals.append(np.interp(edges[:-1], where, lap.channel("Brake") * 100).round().tolist())
         active = np.zeros(len(where))
         if "ABSActive" in lap.data:
@@ -190,6 +184,29 @@ def _stops(laps: list[Lap], elsewhere: int) -> dict:
         "hits": sum(stop.abs_before_turn for stop in stops),
         "elsewhere": elsewhere,
         "absEver": _abs_ever(laps),
+    }
+
+
+def _losses(laps: list[Lap], length: float) -> dict | None:
+    found = find_losses(laps)
+    if found is None:
+        return None
+    return {
+        "ideal": found.ideal,
+        "corners": [
+            {
+                "from": c.start,
+                "to": c.end,
+                "metres": round(c.slowest * length),
+                "typical": c.typical,
+                "quickest": c.quickest,
+                "laps": [
+                    {"loss": round(loss, 3), "slowest": round(v * 3.6), "wide": wide}
+                    for loss, v, wide in zip(c.losses, c.speeds, c.wide, strict=True)
+                ],
+            }
+            for c in found.corners
+        ],
     }
 
 
