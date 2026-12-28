@@ -2,7 +2,6 @@ import {
   clamp, count, draw, html, indexAt, lapTime, line, metres, outline, pointAt, sampleAt, shortTrack, signed,
 } from './common.js';
 
-const SPEED_UP = 6;
 const CAMERA = 200; // width of the map shown while racing, out of 1000
 const LOSS_SHARE = 1 / 12; // length of the stretch marked as the biggest loss
 
@@ -48,7 +47,7 @@ export function showLaps(page, r, asked) {
     showLoss(same);
     if ($('#race')) {
       $('#race').disabled = same;
-      $('#race').textContent = same ? 'Pick another lap to race' : 'Race this lap against your best';
+      $('#race').textContent = same ? 'Pick another lap to race' : 'Race your best from here, in real time';
     }
     showPosition();
   }
@@ -89,7 +88,7 @@ export function showLaps(page, r, asked) {
     cancelAnimationFrame(frame);
     frame = 0;
     setRacing(false);
-    $('#race').textContent = 'Race this lap against your best';
+    $('#race').textContent = 'Race your best from here, in real time';
     if (at !== undefined) { state.at = at; showPosition(); }
   }
 
@@ -97,13 +96,13 @@ export function showLaps(page, r, asked) {
     const lap = r.laps[state.lap];
     const end = Math.max(best.time, lap.time);
     const height = (CAMERA * r.map.height) / 1000;
-    let t = 0;
+    let t = state.at < n - 5 ? lap.clock[state.at] : 0;
     let last = null;
     let shown = 0;
     setRacing(true);
     $('#race').textContent = 'Stop';
     const tick = (now) => {
-      t += last === null ? 0 : Math.min(0.1, (now - last) / 1000) * SPEED_UP;
+      t += last === null ? 0 : Math.min(1, (now - last) / 1000);
       last = now;
       if (t >= end) { stop(n - 1); return; }
       const where = indexAt(lap.clock, t, lap.time);

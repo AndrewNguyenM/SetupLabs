@@ -4,7 +4,7 @@ import {
 } from './common.js';
 import { lossSection, runLosses } from './losses.js';
 
-const SPEED_UP = 6; // the replay runs this many times faster than the lap
+const RUN_UP_S = 3; // how long before a braking zone the replay starts when its number is picked
 const LIGHTS_S = 2.1;
 
 export function showResult(page, r) {
@@ -93,7 +93,7 @@ function trackMap(r) {
     <div style="min-width:116px"><span class="x" id="speed">0</span> km/h</div>
     <div class="pedals" aria-hidden="true"><span>Brake</span><span class="bar"><span class="hot" id="brake" style="transform:scaleX(0)"></span></span>
     <span>Throttle</span><span class="bar"><span id="throttle" style="transform:scaleX(0)"></span></span></div></div>
-    <p class="small soft" style="margin-top:10px">Your best lap, replayed at ${SPEED_UP} times speed.</p></div>`;
+    <p class="small soft" style="margin-top:10px">Your best lap in real time. Pick a number to jump to that braking zone.</p></div>`;
 }
 
 function startLine(points) {
@@ -122,13 +122,13 @@ function replay(r, $, $$) {
   let wait = 0;
 
   function tick(now) {
-    const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+    const dt = last === null ? 0 : Math.min(1, (now - last) / 1000);
     last = now;
     if (t === 0 && wait < LIGHTS_S) {
       wait += dt;
       lights.forEach((light, i) => light.classList.toggle('on', wait > 0.2 + i * 0.28 && wait < LIGHTS_S));
     } else {
-      t = (t + dt * SPEED_UP) % lap.time;
+      t = (t + dt) % lap.time;
     }
     const running = t > 0;
     const u = indexAt(lap.clock, t, lap.time);
@@ -149,6 +149,14 @@ function replay(r, $, $$) {
 
   const stop = () => { cancelAnimationFrame(frame); frame = 0; $('#play').textContent = 'Play'; };
   const go = () => { last = null; frame = requestAnimationFrame(tick); $('#play').textContent = 'Pause'; };
+  for (const pin of $$('.pin')) {
+    pin.addEventListener('click', () => {
+      if (!frame) return;
+      const at = Math.floor(r.zones[Number(pin.dataset.zone)].at * points.length);
+      t = Math.max(0.01, lap.clock[at] - RUN_UP_S);
+      lights.forEach((light) => light.classList.remove('on'));
+    });
+  }
   $('#play').addEventListener('click', () => (frame ? stop() : go()));
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) go();
   return () => cancelAnimationFrame(frame);
