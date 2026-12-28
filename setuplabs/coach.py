@@ -41,6 +41,7 @@ class Pass:
 
     arrive: float  # highest speed before braking, km/h
     slowest: float  # km/h
+    slow_at: float  # metres round the lap
     coast: float  # seconds with neither pedal pressed
     power: float | None = None  # metres from the slowest point to full throttle
     brake_at: float | None = None  # metres round the lap
@@ -51,6 +52,13 @@ class Pass:
     straight: float | None = None  # share of the grip used while braking in a straight line
     straight_m: float = 0.0
     trail: float | None = None  # share of the grip used while braking and turning
+
+    @property
+    def points(self) -> dict[str, float]:
+        """Where the driver does what, in metres round the lap, in driving order."""
+        full = None if self.power is None else self.slow_at + self.power
+        found = {"brake": self.brake_at, "turn": self.turn_at, "slow": self.slow_at, "full": full}
+        return {name: at for name, at in found.items() if at is not None}
 
 
 @dataclass(frozen=True)
@@ -243,6 +251,7 @@ def _pass(lap: Lap, s: dict, corner: Corner, limits: Limits, length: float) -> P
     flat = _held(throttle[low:b] > 0.95, round(SAME_STOP_S * lap.rate))
     out = {
         "slowest": float(kmh[low]),
+        "slow_at": float(metres[low]),
         "coast": float(((pedal[a:b] < 0.05) & (throttle[a:b] < 0.1)).sum() / lap.rate),
         "power": None if flat is None else float(metres[low + flat] - metres[low]),
     }

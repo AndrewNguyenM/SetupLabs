@@ -42,8 +42,9 @@ track, then press Analyze. That usually takes a minute or two the first time and
 
 - **Result**: what to do, a replay of your best lap, where you lose time corner by corner against your
   own best passes, and how you use the brakes in each zone.
-- **Driving**: your weakest corners, how good your braking is in each one, and what to try. Advice is
-  marked as shown by your own laps or as general driving advice.
+- **Driving**: your weakest corners, how good your braking is in each one, and what to try. A
+  close-up map marks where you brake, turn in and get back to full throttle, and replays your quickest and
+  a typical pass in real time. Advice is marked as shown by your own laps or as general driving advice.
 - **Laps**: any lap against your best, as charts or as a race on the map.
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
 - **Guide**: say what the car is doing and get changes to try, taken from published setup guides. These

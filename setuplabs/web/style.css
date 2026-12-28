@@ -134,6 +134,15 @@ section.facts { padding-block: 28px; }
 .pin.weak span { background: var(--panel); border: 1px solid var(--soft); }
 .pin.weak[aria-pressed=true] span { background: var(--ink); }
 #corners .stop[aria-pressed=true], #corners .fix { background: var(--ground); }
+.close-up { margin-top: 20px; }
+.closer { position: relative; overflow: hidden; background: var(--ground); }
+.closer svg { width: 100%; }
+.on-orange { fill: var(--orange); background: var(--orange); }
+.on-blue { fill: var(--blue); background: var(--blue); }
+.to-orange { stroke: var(--orange); }
+.to-blue { stroke: var(--blue); }
+.mark-pin { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #090C0F; font-size: 14px; font-weight: 800; }
+:root.light .mark-pin.on-blue { color: #FFFFFF; }
 .link { min-height: 32px; padding: 0; border: 0; background: transparent; font-weight: 600; text-decoration: underline; text-align: left; }
 .grade { display: inline-block; padding: 1px 9px; border: 1px solid var(--rule); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .grade.close { border-color: var(--soft); border-style: dashed; }

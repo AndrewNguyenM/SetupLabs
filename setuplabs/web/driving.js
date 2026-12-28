@@ -1,6 +1,7 @@
 // The driving coach: the weakest corners, how good the braking is, and what to try.
 import { count, draw, html, line, listed, metres, outline, sampleAt, shortTrack } from './common.js';
-import { name, ranked, spot } from './losses.js';
+import { cornerMap, runCornerMap } from './cornermap.js';
+import { name, ranked } from './losses.js';
 
 const WORTH = 0.05; // typical loss, in seconds, below which a corner is fine as it is
 const GRADES = { good: 'Good', close: 'Close', work: 'Needs work' };
@@ -55,10 +56,12 @@ export function showDriving(page, r, asked) {
     <section class="panel"><h2>What this can and can't tell you.</h2><p class="lede">It compares you with yourself, not with a faster driver. A corner that you always drive the same way, but slowly, can look fine here. The grip figures are also your own: the most this car has shown on these laps.</p></section>`);
 
   const buttons = [...page.querySelectorAll('[data-corner]')];
+  let stop = () => {};
   const choose = (index) => {
+    stop();
     for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset.corner) === index));
     for (const p of page.querySelectorAll('path[data-part]')) p.classList.toggle('on', Number(p.dataset.part) === index);
-    showCorner(page.querySelector('#corner'), r, index);
+    stop = showCorner(page.querySelector('#corner'), r, index);
   };
   for (const b of buttons) b.addEventListener('click', () => choose(Number(b.dataset.corner)));
   for (const b of page.querySelectorAll('[data-go]')) {
@@ -67,6 +70,7 @@ export function showDriving(page, r, asked) {
   const start = r.losses.corners[picked] ? picked : order[0].index;
   choose(start);
   if (start === picked) page.querySelector('#corners').scrollIntoView();
+  return () => stop();
 }
 
 const where = (r) => html`<p class="where">${r.car} at ${shortTrack(r.track)} <a href="#/files">Change</a></p>`;
@@ -108,7 +112,8 @@ function corners(r, order, picked) {
 function showCorner(box, r, index) {
   const corner = r.losses.corners[index];
   const coached = r.driving.corners[index];
-  draw(box, html`<div class="split" style="flex-wrap:nowrap"><div><h3>Section ${index + 1}, slowest at ${metres(corner.metres)}</h3><p style="margin-top:6px">${summary(corner, coached)}</p></div>${r.map && spot(r.map, corner)}</div>
+  draw(box, html`<h3>Section ${index + 1}, slowest at ${metres(corner.metres)}</h3><p style="margin-top:6px">${summary(corner, coached)}</p>
+    ${r.map && cornerMap(r, corner, coached)}
     ${advice(corner, coached, index)}
     <div class="halves" style="margin-top:32px;gap:28px 40px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))">${phases(coached.phases)}${aims(coached.aims)}</div>
     ${traces(r, corner, coached)}`);
@@ -117,6 +122,11 @@ function showCorner(box, r, index) {
     plot.addEventListener('pointermove', (e) => point(plots, r, corner, coached, sampleAt(e, span(r, corner).n)));
     plot.addEventListener('pointerleave', () => point(plots, r, corner, coached, null));
   }
+  if (!r.map) return () => {};
+  const { from, n } = span(r, corner);
+  return runCornerMap(box, r, corner, coached, (at) => {
+    point(plots, r, corner, coached, at === null || at < from || at >= from + n ? null : at - from);
+  });
 }
 
 /** The part of the corner that costs most, if any stands out. */

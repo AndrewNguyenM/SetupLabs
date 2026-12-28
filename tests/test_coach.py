@@ -10,7 +10,7 @@ from setuplabs.corners import find_losses
 
 def stop(**changes):
     usual = Pass(
-        arrive=250, slowest=90, coast=0, brake_at=1000, turn_at=1100, peak=0.9,
+        arrive=250, slowest=90, slow_at=1150, coast=0, brake_at=1000, turn_at=1100, peak=0.9,
         build=0.2, drop=150, straight=0.9, straight_m=100, trail=0.95,
     )  # fmt: skip
     return replace(usual, **changes)
@@ -87,6 +87,16 @@ def test_braking_is_not_judged_where_it_cannot_be():
     assert touch.grades["trail"] is None and touch.grade == GOOD
     assert coach._braking([stop()] * 5, target=None).grades["pressure"] is None
     assert coach._braking([stop(), stop(brake_at=None)], target=0.9) is None
+
+
+def test_the_marked_points_come_in_driving_order(coached):
+    _, losses, found = coached
+    for corner, coaching in zip(losses.corners, found.corners, strict=True):
+        for one in coaching.passes:
+            at = list(one.points.values())
+            assert at == sorted(at)
+            assert one.points["slow"] / 5000 == pytest.approx(corner.slowest, abs=0.01)
+    assert "full" not in stop(power=None).points
 
 
 def test_two_presses_close_together_are_one_stop():

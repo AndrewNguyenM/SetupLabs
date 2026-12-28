@@ -7,7 +7,7 @@ from datetime import date
 
 import numpy as np
 
-from .coach import AIMS, coach
+from .coach import AIMS, Pass, coach
 from .corners import LapLoss, find_losses, time_at
 from .grip import REACHES_LIMIT, hard_stops
 from .lap import Lap, lap_position
@@ -215,6 +215,12 @@ def _driving(laps: list[Lap], losses: LapLoss) -> dict | None:
     found = coach(laps, losses)
     if found is None:
         return None
+    length = float(laps[0].distance()[-1])  # the coach measures along this lap
+
+    def points(one: Pass) -> dict[str, float]:
+        """As shares of the lap, which the map and the traces are drawn by."""
+        return {name: at / length for name, at in one.points.items()}
+
     return {
         "limitSeen": found.limit_seen,
         "comparable": found.comparable,
@@ -225,6 +231,7 @@ def _driving(laps: list[Lap], losses: LapLoss) -> dict | None:
                 "aims": {name: c.aim(name) for name in AIMS},
                 "advice": [vars(a) for a in c.advice],
                 "braking": c.braking and vars(c.braking) | {"grade": c.braking.grade},
+                "points": [points(one) for one in c.passes],
             }
             for c in found.corners
         ],

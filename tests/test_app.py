@@ -134,6 +134,11 @@ def test_every_lap_and_zone_can_be_drawn(drawn):
     assert found["stops"]["count"] == 4 * len(found["zones"]) + found["stops"]["elsewhere"]
     assert len(found["losses"]["corners"][0]["laps"]) == 4
     assert len(found["driving"]["corners"]) == len(found["losses"]["corners"])
+    for corner, coached in zip(
+        found["losses"]["corners"], found["driving"]["corners"], strict=True
+    ):
+        assert len(coached["points"]) == 4
+        assert all(corner["from"] <= p["slow"] <= corner["to"] for p in coached["points"])
     # One sample of ABS is shorter than the plot's spacing and must still show.
     hits = [(zone["hits"], sum(map(any, zone["abs"]))) for zone in found["zones"]]
     assert hits[0] == (1, 1) and set(hits[1:]) == {(0, 0)}
