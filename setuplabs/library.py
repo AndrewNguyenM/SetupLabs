@@ -17,7 +17,7 @@ from .lap import usable
 from .report import study
 
 SCAN_FORMAT = 2  # raise this when what is kept about each file changes
-FORMAT = 3  # raise this when a stored result would no longer fit the app
+FORMAT = 4  # raise this when a stored result would no longer fit the app
 MAX_FILES = 20  # telemetry files one analysis reads. More add minutes and little accuracy
 QUIET_S = 20  # a file touched more recently than this may still be recording
 MAX_SHEET = 1 << 20

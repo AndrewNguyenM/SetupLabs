@@ -21,6 +21,7 @@ found a setup change it can justify**, because the ride heights in normal laps b
 | Spring calibration and downforce level | Real laps, and close to iRacing's own front/rear figure |
 | Downforce map against ride height | Synthetic car only: real laps do not vary enough |
 | Lap simulator | Real laps, but up to 1.5 s off on tracks it was not fitted to |
+| Driving coach | Real laps from 4 cars. Its advice has not been tested by driving it yet |
 | Setup guide | Published advice, not proven on laps. Tests compared on real laps from one setup |
 | App | 33 real files from 7 cars, in Chromium on Linux. Not yet on Windows |
 | Optimizer | Suggests changes on a synthetic car, refuses on the real one |
@@ -41,6 +42,8 @@ track, then press Analyze. That usually takes a minute or two the first time and
 
 - **Result**: what to do, a replay of your best lap, where you lose time corner by corner against your
   own best passes, and how you use the brakes in each zone.
+- **Driving**: your weakest corners, how good your braking is in each one, and what to try. Advice is
+  marked as shown by your own laps or as general driving advice.
 - **Laps**: any lap against your best, as charts or as a race on the map.
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
 - **Guide**: say what the car is doing and get changes to try, taken from published setup guides. These
@@ -87,6 +90,8 @@ A change is only suggested for a test drive if all of these hold:
 - Springs are assumed linear. Running on the bump rubbers is flagged, not modelled.
 - Centre-of-gravity height and the tyre's share of ride-height movement are assumed values in
   `lapsim.py`.
+- The driving coach compares a driver with themselves, not with a faster one. A corner that is always
+  driven equally badly can look fine. The lines between good and bad braking are rules of thumb.
 - The guide can't read `.sto` files, because iRacing encrypts them. Open one in iRacing's garage, export
   it, and add the `.htm` file. The names and units in an export have not been checked for every car.
 - An `.ibt` file holds one setup. A setup changed in the middle of a recording is not noticed.

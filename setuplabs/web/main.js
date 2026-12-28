@@ -1,12 +1,13 @@
 import { ask, draw, html, resultPath, sentence, shortTrack } from './common.js';
+import { showDriving } from './driving.js';
 import { showFiles } from './files.js';
 import { showGuide } from './guide.js';
 import { showLaps } from './laps.js';
 import { showResult } from './result.js';
 import { showSetup } from './setup.js';
 
-const SCREENS = { result: showResult, laps: showLaps, setup: showSetup };
-const TITLES = { result: 'Result', laps: 'Laps', setup: 'Setup', guide: 'Guide', files: 'Files' };
+const SCREENS = { result: showResult, driving: showDriving, laps: showLaps, setup: showSetup };
+const TITLES = { result: 'Result', driving: 'Driving', laps: 'Laps', setup: 'Setup', guide: 'Guide', files: 'Files' };
 const KEY = 'setuplabs-pick';
 
 export const pick = {

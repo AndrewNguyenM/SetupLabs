@@ -7,7 +7,8 @@ from datetime import date
 
 import numpy as np
 
-from .corners import find_losses, time_at
+from .coach import AIMS, coach
+from .corners import LapLoss, find_losses, time_at
 from .grip import REACHES_LIMIT, hard_stops
 from .lap import Lap, lap_position
 from .lapsim import Change
@@ -31,6 +32,7 @@ def payload(study: Study, setup: Setup | None = None) -> dict:
     traces = [_trace(lap, points) for lap in laps]
     runs = list(dict.fromkeys(lap.run_id for lap in laps))
     track_map = _map(study.best, points)
+    losses = find_losses(laps)
     for lap, trace in zip(laps, traces, strict=True):
         trace |= {"run": runs.index(lap.run_id), "number": lap.lap_number, "time": lap.lap_time}
     zones, elsewhere = _zones(laps, length)
@@ -49,7 +51,8 @@ def payload(study: Study, setup: Setup | None = None) -> dict:
         "zones": zones,
         "stops": _stops(laps, elsewhere),
         "brakes": _brakes(study, setup),
-        "losses": _losses(laps, length),
+        "losses": _losses(losses, length) if losses else None,
+        "driving": _driving(laps, losses) if losses else None,
         "race": _race(study),
         "noise": study.noise.sd if study.noise else None,
         "ideas": [_idea(name, advice) for name, advice in study.ideas.items()],
@@ -187,10 +190,7 @@ def _stops(laps: list[Lap], elsewhere: int) -> dict:
     }
 
 
-def _losses(laps: list[Lap], length: float) -> dict | None:
-    found = find_losses(laps)
-    if found is None:
-        return None
+def _losses(found: LapLoss, length: float) -> dict:
     return {
         "ideal": found.ideal,
         "corners": [
@@ -204,6 +204,27 @@ def _losses(laps: list[Lap], length: float) -> dict | None:
                     {"loss": round(loss, 3), "slowest": round(v * 3.6), "wide": wide}
                     for loss, v, wide in zip(c.losses, c.speeds, c.wide, strict=True)
                 ],
+            }
+            for c in found.corners
+        ],
+    }
+
+
+def _driving(laps: list[Lap], losses: LapLoss) -> dict | None:
+    """Coaching for each corner, in the same order as the losses."""
+    found = coach(laps, losses)
+    if found is None:
+        return None
+    return {
+        "limitSeen": found.limit_seen,
+        "comparable": found.comparable,
+        "corners": [
+            {
+                "phases": c.phases,
+                "usualLap": c.usual_lap,
+                "aims": {name: c.aim(name) for name in AIMS},
+                "advice": [vars(a) for a in c.advice],
+                "braking": c.braking and vars(c.braking) | {"grade": c.braking.grade},
             }
             for c in found.corners
         ],

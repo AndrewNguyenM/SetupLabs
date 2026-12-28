@@ -23,7 +23,7 @@ export function lossSection(r) {
     <div class="chart" id="corner"></div></div></section>`;
 }
 
-const ranked = (r) => r.losses.corners.map((c, index) => ({ ...c, index }))
+export const ranked = (r) => r.losses.corners.map((c, index) => ({ ...c, index }))
   .sort((a, b) => b.typical - a.typical).slice(0, MOST);
 
 /** Makes the section work. Call it once the page has been drawn. */
@@ -55,7 +55,7 @@ function showCorner(box, r, index, lap) {
   const same = lap === corner.quickest;
 
   draw(box, html`<div class="split" style="flex-wrap:nowrap"><div><h3>Section ${index + 1}: speed on every lap</h3><p style="margin-top:6px" id="verdict">${verdict(r, corner, lap)}</p>
-    <a href="#/laps?lap=${lap}&amp;at=${corner.from.toFixed(4)}">Compare the whole lap</a></div>${r.map && spot(r.map, corner)}</div>
+    <a href="#/laps?lap=${lap}&amp;at=${corner.from.toFixed(4)}">Compare the whole lap</a>${r.driving && html`<br><a href="#/driving?corner=${index}">How to improve here</a>`}</div>${r.map && spot(r.map, corner)}</div>
     <div style="display:flex;gap:10px;margin-top:16px"><div class="axis" aria-hidden="true"><span style="top:-2px">${high}</span><span style="bottom:-2px">${low}</span></div>
     <div class="plot" style="height:${TALL}px"><svg viewBox="0 0 1000 ${TALL}" preserveAspectRatio="none" role="img" aria-label="Speed in km/h against distance for ${count(r.laps.length, 'lap')}">
     <path d="${speeds.map(path).join('')}" stroke="var(--faint)" opacity=".6"/>${!same && html`<path class="b" style="stroke-width:3" d="${path(speeds[lap])}"/>`}
@@ -87,7 +87,7 @@ function showCorner(box, r, index, lap) {
 }
 
 /** Lap numbers repeat between runs, so say which run when there are several. */
-const name = (r, i) => `lap ${r.laps[i].number}${r.runs.length > 1 ? ` (${r.runs[r.laps[i].run]})` : ''}`;
+export const name = (r, i) => `lap ${r.laps[i].number}${r.runs.length > 1 ? ` (${r.runs[r.laps[i].run]})` : ''}`;
 const title = (r, i) => name(r, i).replace('lap', 'Lap');
 
 function verdict(r, corner, i) {
@@ -99,7 +99,7 @@ function verdict(r, corner, i) {
   return `${label} lost ${lap.loss.toFixed(2)}\u00a0s here. Its slowest point was ${lap.slowest} km/h, against ${best.slowest} on your quickest clean pass.${wide}`;
 }
 
-function spot(map, corner) {
+export function spot(map, corner) {
   const n = map.points.length;
   const part = map.points.slice(Math.floor(corner.from * n), Math.ceil(corner.to * n) + 1);
   const road = outline(map.points);
