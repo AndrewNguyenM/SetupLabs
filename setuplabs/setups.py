@@ -81,6 +81,14 @@ class Setting:
         return (self.text.strip(),) if number is None else (number, unit)
 
 
+def place(s: Setting) -> tuple[str, str]:
+    """A setting's name and axle ("front", "rear" or ""), from its own name or else its section."""
+    if own := re.match(r"(Front|Rear)(?=[A-Z])", s.name):
+        return s.name[own.end() :], own[1].lower()
+    section = re.match(r"(?:Left|Right)?(Front|Rear)", s.section.split(" / ")[-1])
+    return s.name, section[1].lower() if section else ""
+
+
 @dataclass
 class Setup:
     car: str
