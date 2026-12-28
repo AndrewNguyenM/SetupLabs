@@ -63,7 +63,7 @@ function hero(r) {
   return html`<section class="hero"><div class="words">
     <p class="where">${r.car} at ${shortTrack(r.track)} <a href="#/files">Change</a></p>
     <h1>${title}</h1><p class="lede">${text}</p>
-    <div class="actions">${r.losses ? html`<button class="go" id="to-losses">See where time goes</button>`
+    <div class="actions">${r.losses ? html`<a class="go" href="#/driving">${r.driving ? 'See how to drive faster' : 'See your driving'}</a><button class="open" id="to-losses">See where time goes</button>`
       : r.zones.length > 0 && html`<button class="go" id="to-braking">See your braking</button>`}
     <a class="open" href="#/setup">${r.ideas.some((idea) => idea.testIt) ? 'See the checks' : 'Why no change?'}</a></div>
     </div>${r.map && trackMap(r)}</section>`;

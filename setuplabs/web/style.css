@@ -130,6 +130,15 @@ section.facts { padding-block: 28px; }
 #losses + #braking + section { background: var(--ground); }
 #losses + #braking + section .heights > div { background: var(--panel); }
 
+/* Driving */
+.pin.weak span { background: var(--panel); border: 1px solid var(--soft); }
+.pin.weak[aria-pressed=true] span { background: var(--ink); }
+#corners .stop[aria-pressed=true], #corners .fix { background: var(--ground); }
+.link { min-height: 32px; padding: 0; border: 0; background: transparent; font-weight: 600; text-decoration: underline; text-align: left; }
+.grade { display: inline-block; padding: 1px 9px; border: 1px solid var(--rule); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.grade.close { border-color: var(--soft); border-style: dashed; }
+.grade.work { background: var(--orange); border-color: var(--orange); color: #090C0F; }
+
 /* Laps */
 .runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 18px; }
 .run { background: var(--panel); padding: 14px 16px 10px; }

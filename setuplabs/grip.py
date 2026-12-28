@@ -20,6 +20,7 @@ from .lap import Lap
 SMOOTH_S = 0.25
 MIN_SAMPLES = 20
 FAST = 140 / 3.6
+TURNING = 4  # m/s² sideways, above which the car is no longer going straight
 REACHES_LIMIT = 0.5  # share of hard stops that must reach the ABS before the car turns in
 
 
@@ -89,7 +90,7 @@ def brake_report(laps: list[Lap], band_ms: float = 5.0) -> BrakeReport:
     s = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
     # Crests and dips change the tyre load, so leave them out of a grip comparison.
     level = s["ok"] & (np.abs(s["load"] - 9.81) < 2.5)
-    braking = level & (s["pedal"] > 0.05) & (s["lat"] < 4)
+    braking = level & (s["pedal"] > 0.05) & (s["lat"] < TURNING)
 
     bands, needed = [], []
     for low in np.arange(20, 80, band_ms):
@@ -142,7 +143,7 @@ def _hard_stops(s: dict) -> list[Stop]:
         peak = float(s["pedal"][start:end].max())
         if s["v"][start] < 160 / 3.6 or peak < 0.3:
             continue
-        straight = s["lat"][start:end] < 4
+        straight = s["lat"][start:end] < TURNING
         hit = bool((s["abs"][start:end] & straight).any())
         out.append(Stop(int(start), int(end), float(s["v"][start]), peak, hit))
     return out
