@@ -10,7 +10,7 @@ from . import aero, grip, noise, optimize
 from .lap import Lap, usable
 from .lapsim import AeroTable, Car, calibrate, lap_error
 from .setups import Setup, alike
-from .track import from_lap
+from .track import Track, from_laps
 
 
 def fit_car(
@@ -19,9 +19,11 @@ def fit_car(
     aero_map: aero.AeroMap,
     fast: list[Lap],
     front_share: float = 0.43,
+    track: Track | None = None,
 ):
     """Builds and calibrates the simulator car. `fast` holds laps at full pace on the baseline,
-    whose run must also be part of the sweep so that its resting ride height is known."""
+    whose run must also be part of the sweep so that its resting ride height is known. The track
+    is measured from those laps unless one is given."""
     first = fast[0]
     front_sink, front = aero.fit_ride_height(sweep, fits, "front")
     rear_sink, rear = aero.fit_ride_height(sweep, fits, "rear")
@@ -50,7 +52,7 @@ def fit_car(
         air=first.air,
         mass=first.mass,
     )
-    track = from_lap(first)
+    track = track or from_laps(fast)
     return calibrate(car, table, track, fast), track, table
 
 
@@ -173,14 +175,20 @@ def _judge_setup(
 
     progress("Checking the simulator against your other sessions")
     baseline = [lap for lap in same_wing if setup_of(lap) == setup_of(fast)]
-    car, where, table = fit_car(baseline, out.fits, aero_map, [fast], fast.front_share or 0.48)
+    tracks: dict[str, list[Lap]] = {}
+    for found in runs.values():
+        tracks.setdefault(found[0].track, []).extend(found)
+    maps = {name: from_laps(found) for name, found in tracks.items()}
+    where = maps[fast.track]
+    share = fast.front_share or 0.48
+    car, _, table = fit_car(baseline, out.fits, aero_map, [fast], share, where)
     for run, found in runs.items():
         if run == fast.run_id or found[0].wing != fast.wing:
             continue
         lap = _fastest(found)
         unseen = replace(car, air=lap.air, mass=lap.mass)
-        path = where if run in out.runs else from_lap(lap)
-        out.sessions.append(Session(run, lap.track, lap_error(unseen, table, path, lap)[0]))
+        error, _ = lap_error(unseen, table, maps[lap.track], lap)
+        out.sessions.append(Session(run, lap.track, error))
 
     errors = [session.error for session in out.sessions]
     evidence = optimize.Evidence(max(out.noise.sd, optimize.MIN_GAIN), errors, out.fits)

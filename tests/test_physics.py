@@ -5,7 +5,7 @@ import pytest
 
 from setuplabs import aero, grip, synthetic
 from setuplabs.lapsim import AeroTable, Change, lap_error, simulate
-from setuplabs.track import from_lap
+from setuplabs.track import from_lap, from_laps
 
 
 def test_spring_calibration_is_recovered(fits):
@@ -127,3 +127,18 @@ def test_sampled_maps_differ_but_stay_near_the_mean(aero_map):
     values = [t.lift(centre[:1], centre[1:])[0].item() for t in tables]
     mean = AeroTable.from_map(aero_map).lift(centre[:1], centre[1:])[0].item()
     assert np.std(values) > 0 and np.mean(values) == pytest.approx(mean, rel=0.1)
+
+
+def test_one_odd_lap_does_not_bend_the_track():
+    laps = [synthetic.lap(number=i, seed=i) for i in range(6)]
+    odd = laps[0].data["LapDistPct"].between(0.45, 0.48)
+    laps[0].data.loc[odd, "LatAccel"] *= 1.8  # a slide in the corner at 2,300 m
+    laps[0].lap_time -= 1  # and it was the quickest, so it is the one a single lap would use
+    real = synthetic.track()
+
+    def error(track):
+        near = (track.s > 2200) & (track.s < 2400)
+        return np.abs(track.curvature - np.interp(track.s, real.s, real.curvature))[near].mean()
+
+    assert error(from_laps(laps)) < error(from_lap(laps[0])) / 3
+    assert len(from_laps(laps[:1]).s) == len(from_lap(laps[0]).s)

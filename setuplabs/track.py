@@ -1,4 +1,4 @@
-"""The track as the car feels it, measured from one lap."""
+"""The track as the car feels it, measured from the laps driven on it."""
 
 from __future__ import annotations
 
@@ -47,3 +47,23 @@ def from_lap(lap: Lap, step: float = 5.0, smooth_s: float = 0.35) -> Track:
         dip=resample((lap.channel("VertAccel", smooth_s) - G) / v**2),
         grade=resample(np.clip(grade, -0.25, 0.25)),
     )
+
+
+def from_laps(laps: list[Lap], most: int = 12) -> Track:
+    """The typical track over the quicker half of the laps, up to `most` of them.
+
+    One lap's line and mistakes end up in its curvature: on real laps, the choice of lap alone
+    moved the simulated lap time by more than a second. The median leaves them out.
+    """
+    quick = sorted(laps, key=lambda lap: lap.lap_time)[: min((len(laps) + 1) // 2, most)]
+    found = [from_lap(lap) for lap in quick]
+    first = found[0]
+    if len(found) == 1:
+        return first
+    share = first.s / (first.s[-1] + first.step)
+
+    def typical(name):
+        rows = [np.interp(share, t.s / (t.s[-1] + t.step), getattr(t, name)) for t in found]
+        return np.median(rows, axis=0)
+
+    return Track(first.s, typical("curvature"), typical("dip"), typical("grade"))
