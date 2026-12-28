@@ -9,8 +9,8 @@ from dataclasses import dataclass, field, replace
 from . import aero, grip, noise, optimize
 from .lap import Lap, usable
 from .lapsim import AeroTable, Car, calibrate, lap_error
-from .setups import Setup
-from .track import from_lap
+from .setups import Setup, alike
+from .track import Track, from_laps
 
 
 def fit_car(
@@ -19,9 +19,11 @@ def fit_car(
     aero_map: aero.AeroMap,
     fast: list[Lap],
     front_share: float = 0.43,
+    track: Track | None = None,
 ):
     """Builds and calibrates the simulator car. `fast` holds laps at full pace on the baseline,
-    whose run must also be part of the sweep so that its resting ride height is known."""
+    whose run must also be part of the sweep so that its resting ride height is known. The track
+    is measured from those laps unless one is given."""
     first = fast[0]
     front_sink, front = aero.fit_ride_height(sweep, fits, "front")
     rear_sink, rear = aero.fit_ride_height(sweep, fits, "rear")
@@ -50,7 +52,7 @@ def fit_car(
         air=first.air,
         mass=first.mass,
     )
-    track = from_lap(first)
+    track = track or from_laps(fast)
     return calibrate(car, table, track, fast), track, table
 
 
@@ -127,9 +129,15 @@ def study(
     here = {run: found for run, found in runs.items() if is_here(run, found)}
     if not here:
         raise ValueError(f"no usable laps at {track}")
-    count = Counter(lap.setup_id for found in here.values() for lap in found)
+    # Fuel alone doesn't make a new setup.
+    same = alike(setups)
+
+    def setup_of(lap: Lap) -> str:
+        return same.get(lap.setup_id, lap.setup_id)
+
+    count = Counter(setup_of(lap) for found in here.values() for lap in found)
     setup_id = count.most_common(1)[0][0]
-    here = {run: found for run, found in here.items() if found[0].setup_id == setup_id}
+    here = {run: found for run, found in here.items() if setup_of(found[0]) == setup_id}
     local = [lap for found in here.values() for lap in found]
     out = Study(local[0].car, track, here, _fastest(local), count.total() - len(local))
 
@@ -141,7 +149,7 @@ def study(
     setup = next((s for s in setups if s.setup_id == setup_id), None)
     try:
         out.noise = noise.measure([[lap.lap_time for lap in found] for found in here.values()])
-        _judge_setup(out, runs, setup, progress)
+        _judge_setup(out, runs, setup, setup_of, progress)
     except ValueError as error:
         out.problem = str(error)
     return out
@@ -151,6 +159,7 @@ def _judge_setup(
     out: Study,
     runs: dict[str, list[Lap]],
     setup: Setup | None,
+    setup_of: Callable[[Lap], str],
     progress: Callable[[str], None],
 ) -> None:
     progress("Measuring downforce")
@@ -165,15 +174,21 @@ def _judge_setup(
     out.spread_mm = aero_map.spread
 
     progress("Checking the simulator against your other sessions")
-    baseline = [lap for lap in same_wing if lap.setup_id == fast.setup_id]
-    car, where, table = fit_car(baseline, out.fits, aero_map, [fast], fast.front_share or 0.48)
+    baseline = [lap for lap in same_wing if setup_of(lap) == setup_of(fast)]
+    tracks: dict[str, list[Lap]] = {}
+    for found in runs.values():
+        tracks.setdefault(found[0].track, []).extend(found)
+    maps = {name: from_laps(found) for name, found in tracks.items()}
+    where = maps[fast.track]
+    share = fast.front_share or 0.48
+    car, _, table = fit_car(baseline, out.fits, aero_map, [fast], share, where)
     for run, found in runs.items():
         if run == fast.run_id or found[0].wing != fast.wing:
             continue
         lap = _fastest(found)
         unseen = replace(car, air=lap.air, mass=lap.mass)
-        path = where if run in out.runs else from_lap(lap)
-        out.sessions.append(Session(run, lap.track, lap_error(unseen, table, path, lap)[0]))
+        error, _ = lap_error(unseen, table, maps[lap.track], lap)
+        out.sessions.append(Session(run, lap.track, error))
 
     errors = [session.error for session in out.sessions]
     evidence = optimize.Evidence(max(out.noise.sd, optimize.MIN_GAIN), errors, out.fits)
@@ -184,9 +199,9 @@ def _judge_setup(
         out.ideas[name] = optimize.recommend(car, aero_map, where, limits, evidence, maps=12)
 
 
-def analyse(laps: list[Lap], track: str) -> str:
+def analyse(laps: list[Lap], track: str, setups: Iterable[Setup] = ()) -> str:
     """The study as text."""
-    found = study(laps, track)
+    found = study(laps, track, setups)
     out = [
         f"{found.car}, {track}: {len(found.laps)} usable laps in {len(found.runs)} runs on one setup"
     ]

@@ -1,11 +1,12 @@
 import { ask, draw, html, resultPath, sentence, shortTrack } from './common.js';
 import { showFiles } from './files.js';
+import { showGuide } from './guide.js';
 import { showLaps } from './laps.js';
 import { showResult } from './result.js';
 import { showSetup } from './setup.js';
 
 const SCREENS = { result: showResult, laps: showLaps, setup: showSetup };
-const TITLES = { result: 'Result', laps: 'Laps', setup: 'Setup', files: 'Files' };
+const TITLES = { result: 'Result', laps: 'Laps', setup: 'Setup', guide: 'Guide', files: 'Files' };
 const KEY = 'setuplabs-pick';
 
 export const pick = {
@@ -42,6 +43,10 @@ async function show() {
   const chosen = pick.get();
   if (!chosen) {
     message(chosen, 'Pick a car and track first.', 'The Files screen shows what you have driven.');
+    return;
+  }
+  if (screen === 'guide') {
+    leave = showGuide(page, chosen);
     return;
   }
   const result = await waitFor(chosen, current);

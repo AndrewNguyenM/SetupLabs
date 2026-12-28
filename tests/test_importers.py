@@ -219,3 +219,35 @@ def test_store_keeps_unlinked_laps_out_of_training(tmp_path):
     assert linked["setup_id"] == sid and linked["summary"]["top_speed_kmh"] > 200
     with pytest.raises(ValueError, match="no setup"):
         store.add_run("r2", "missing", "testcar", "spa")
+
+
+def garage_tree(fuel="55.0 L", front="59.4 mm", rear="86.3 mm", camber="-4.0 deg", bar="4"):
+    return setups.from_nested(
+        {
+            "Chassis": {
+                "Front": {"ArbBlades": bar, "CenterFrontSplitterHeight": front},
+                "LeftFront": {"RideHeight": front, "Camber": camber, "CornerWeight": fuel},
+                "LeftRear": {"RideHeight": rear},
+                "Rear": {"FuelLevel": fuel},
+            }
+        },
+        car="GT3",
+        track="",
+        name="",
+    )
+
+
+def test_fuel_and_spelling_do_not_make_a_new_setup():
+    base = garage_tree()
+    full = garage_tree(fuel="94.0 L", front="58.9 mm", rear="85.5 mm", camber="-4.0°")
+    assert base.changes(full) == [] == full.changes(base)
+    assert set(setups.alike([base, full]).values()) == {base.setup_id}
+
+
+def test_real_changes_are_still_seen():
+    base = garage_tree()
+    ((before, after),) = base.changes(garage_tree(bar="3"))
+    assert (before.name, before.text, after.text) == ("ArbBlades", "4", "3")
+    assert base.changes(garage_tree(front="60.4 mm"))  # raised with the same fuel
+    assert base.changes(garage_tree(fuel="94.0 L", front="60.4 mm"))  # more fuel can't raise it
+    assert len(set(setups.alike([base, garage_tree(bar="3")]).values())) == 2

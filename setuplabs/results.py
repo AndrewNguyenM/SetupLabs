@@ -14,7 +14,7 @@ from .lapsim import Change
 from .noise import race_score
 from .optimize import MAX_UNSEEN_ERROR, MIN_SPREAD_MM, Advice
 from .report import IDEAS, Study
-from .setups import Setting, Setup
+from .setups import Setup, place
 
 METRES_PER_POINT = 7.5
 ZONE_GAP_M = 60  # stops that start closer together than this belong to the same corner
@@ -278,12 +278,6 @@ def describe(change: Change) -> str:
     return ", ".join(parts)
 
 
-# Figures the garage works out from the settings, and things that don't change how the car drives.
-_NOT_A_SETTING = re.compile(
-    r"CornerWeight|CrossWeight|FWtdist|NoseWeight|FrontDownforce|Balance$|^LD$|DownforceToDrag"
-    r"|Defl$|FenderHeight|SplitterHeight|^SpeedIn|TorsionBarTurns|Light|Led|Dash|FuelLowWarning"
-    r"|FuelTarget|ThrottleShape"
-)
 _WORDS = {
     "Arb": "anti-roll bar", "Ls": "low-speed", "Hs": "high-speed", "Low Speed": "low-speed",
     "High Speed": "high-speed", "Comp": "compression", "Rbd": "rebound", "Cyl": "cylinder",
@@ -296,10 +290,10 @@ def garage(setup: Setup, judged: dict) -> dict:
     can = {IDEAS[name][1].removeprefix("Front") for name in judged}
     rows: dict[str, dict[str, list[str]]] = {}
     for s in setup.settings:
-        if s.is_reading or _NOT_A_SETTING.search(s.name):
+        if s.is_reading or s.is_derived:
             continue
-        name, side = _side(s)
-        value = _tidy(s.text)
+        name, side = place(s)
+        value = tidy(s.text)
         values = rows.setdefault(name, {}).setdefault(side, [])
         if value and value not in values:  # left and right are usually the same
             values.append(value)
@@ -309,22 +303,14 @@ def garage(setup: Setup, judged: dict) -> dict:
         if not any(text.values()):
             continue
         if "" in text:
-            out["car"].append([_words(name), text[""]])
+            out["car"].append([words(name), text[""]])
         else:
             group = "judged" if name in can else "axles"
-            out[group].append([_words(name), text.get("front", ""), text.get("rear", "")])
+            out[group].append([words(name), text.get("front", ""), text.get("rear", "")])
     return out
 
 
-def _side(s: Setting) -> tuple[str, str]:
-    """Which axle a setting belongs to, from its own name or else its section."""
-    if own := re.match(r"(Front|Rear)(?=[A-Z])", s.name):
-        return s.name[own.end() :], own[1].lower()
-    section = re.match(r"(?:Left|Right)?(Front|Rear)", s.section.split(" / ")[-1])
-    return s.name, section[1].lower() if section else ""
-
-
-def _words(name: str) -> str:
+def words(name: str) -> str:
     text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
     for short, full in _WORDS.items():
         text = re.sub(rf"\b{short}\b", full, text)
@@ -333,7 +319,7 @@ def _words(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _tidy(text: str) -> str:
+def tidy(text: str) -> str:
     text = re.sub(r"\s*\((?:ABS|TC\d?|PED|MAP)\)$", "", text.strip())
     text = re.sub(r"\s*(?:degrees|deg|°)$", "°", text)
     return re.sub(r"^-(?=\d)", "−", text)

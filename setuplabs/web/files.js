@@ -7,8 +7,8 @@ export function showFiles(page, pick) {
   let asked = 0;
 
   draw(page, html`<section class="first"><h1 id="total">Looking for your laps</h1>
-    <div class="add"><div><p style="font-size:19px;font-weight:700">Add iRacing telemetry</p><p class="soft" id="folder"></p></div>
-    <label class="go">Choose files<input type="file" multiple accept=".ibt"></label><p class="said" role="status" hidden></p></div>
+    <div class="add"><div><p style="font-size:19px;font-weight:700">Add iRacing telemetry or a garage export</p><p class="soft" id="folder"></p></div>
+    <label class="go">Choose files<input type="file" multiple accept=".ibt,.htm,.html"></label><p class="said" role="status" hidden></p></div>
     <div id="library"></div></section>`);
   const $ = (selector) => page.querySelector(selector);
 
@@ -98,19 +98,21 @@ export function showFiles(page, pick) {
     state.adding = true;
     const problems = [];
     let done = 0;
+    let sheets = 0;
     for (const [i, file] of files.entries()) {
       say(`Adding ${i + 1} of ${files.length}: ${file.name}`);
       try {
         const added = await ask(`/api/files?${new URLSearchParams({ name: file.name })}`, { method: 'POST', body: file });
         done += 1;
-        if (added.usable) choose(added);
+        if (added.sheet) sheets += 1;
+        else if (added.usable) choose(added);
       } catch (error) {
         problems.push(`${file.name}: ${error.message}`);
       }
       if (gone) return;
     }
     state.adding = false;
-    say([done && `Added ${count(done, 'file')}.`, ...problems].filter(Boolean).join(' '));
+    say([done && `Added ${count(done, 'file')}.`, sheets && 'Compare garage exports on the Guide screen.', ...problems].filter(Boolean).join(' '));
     refresh();
   }
 

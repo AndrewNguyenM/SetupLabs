@@ -162,6 +162,26 @@ input[type=range] { display: block; width: 100%; height: 44px; margin: 0; accent
 .session .mark.bad { background: var(--orange); box-shadow: var(--glow-box); }
 .session .error { width: 64px; flex: none; text-align: right; }
 
+/* Guide */
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+h3 + .choices { margin-top: 10px; }
+.choices button { min-height: 44px; padding: 0 16px; border: 1px solid var(--soft); background: transparent; font-weight: 600; }
+.choices button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.fixes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 16px; margin-top: 28px; }
+.fix { display: flex; flex-direction: column; gap: 12px; padding: 22px; background: var(--panel); border-top: 4px solid var(--blue); }
+.fix h2 { font-size: 24px; }
+.fix .do { font-size: 19px; font-weight: 700; }
+.fix button { margin-top: auto; align-self: flex-start; }
+.badge { padding: 2px 9px; border: 1px solid var(--blue); font-size: 14px; font-weight: 600; }
+.warn { max-width: 44em; padding-left: 12px; border-left: 3px solid var(--orange); }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; margin-top: 28px; }
+.part { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: var(--panel); border: 1px solid transparent; }
+.part.now { border-color: var(--orange); }
+.tips { max-width: 46em; margin: 22px 0 0; padding-left: 20px; color: var(--soft); }
+.tips li { margin-top: 6px; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; font-weight: 600; }
+.pick select { flex: 0 1 520px; min-width: 0; min-height: 48px; padding: 0 12px; border: 1px solid var(--soft); background: var(--ground); color: inherit; font: inherit; }
+
 /* Files */
 .add { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 28px; padding: 22px 24px; border: 2px dashed var(--soft); }
 .add.over { border-color: var(--orange); }

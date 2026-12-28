@@ -21,6 +21,7 @@ found a setup change it can justify**, because the ride heights in normal laps b
 | Spring calibration and downforce level | Real laps, and close to iRacing's own front/rear figure |
 | Downforce map against ride height | Synthetic car only: real laps do not vary enough |
 | Lap simulator | Real laps, but up to 1.5 s off on tracks it was not fitted to |
+| Setup guide | Published advice, not proven on laps. Tests compared on real laps from one setup |
 | App | 33 real files from 7 cars, in Chromium on Linux. Not yet on Windows |
 | Optimizer | Suggests changes on a synthetic car, refuses on the real one |
 
@@ -42,6 +43,9 @@ track, then press Analyze. That usually takes a minute or two the first time and
   own best passes, and how you use the brakes in each zone.
 - **Laps**: any lap against your best, as charts or as a race on the map.
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
+- **Guide**: say what the car is doing and get changes to try, taken from published setup guides. These
+  are general advice, not results. A guided test drive (your setup, the change, your setup again) then
+  shows whether one works for you. You can also compare your setup with another one.
 - **Files**: what you have driven. Files from elsewhere can be added here.
 
 Everything stays on your computer. The app only answers requests from the computer it runs on, never
@@ -83,5 +87,7 @@ A change is only suggested for a test drive if all of these hold:
 - Springs are assumed linear. Running on the bump rubbers is flagged, not modelled.
 - Centre-of-gravity height and the tyre's share of ride-height movement are assumed values in
   `lapsim.py`.
+- The guide can't read `.sto` files, because iRacing encrypts them. Open one in iRacing's garage, export
+  it, and add the `.htm` file. The names and units in an export have not been checked for every car.
 - An `.ibt` file holds one setup. A setup changed in the middle of a recording is not noticed.
 - Curvature includes banking at the speed the reference lap was driven.

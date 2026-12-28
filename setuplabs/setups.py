@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -11,6 +12,17 @@ from pathlib import Path
 # Readings the garage shows next to the settings. They change after every run, so they
 # must not make the same setup look like a new one.
 _READINGS = re.compile(r"last|temps|tread|tyreremain|treadremain|at speed|atspeed", re.IGNORECASE)
+
+# Figures the garage works out from the settings, and things that don't change how the car drives.
+_DERIVED = re.compile(
+    r"CornerWeight|CrossWeight|FWtdist|NoseWeight|FrontDownforce|Balance$|^LD$|DownforceToDrag"
+    r"|Defl$|FenderHeight|SplitterHeight|^SpeedIn|TorsionBarTurns|Light|Led|Dash|FuelLowWarning"
+    r"|FuelTarget|ThrottleShape"
+)
+# Fuel squashes the springs, so a fuller tank lowers the ride heights the garage shows. In real
+# GT3 files, 39 litres more lowered the front by 0.5 mm and the rear by 0.8 mm.
+_MM_PER_LITRE = 0.03
+_ROUNDING_MM = 0.15
 
 _NUMBER = r"[-+]?\d+(?:\.\d+)?"
 _FRACTION = re.compile(rf"^(?:({_NUMBER}) x )?([-+]?\d+)/(\d+)\s*(\D*)$")
@@ -35,6 +47,8 @@ def parse_value(text: str) -> tuple[float | None, str]:
 
 def _unit(text: str) -> str:
     text = text.strip().rstrip(".")
+    if text in ("°", "degrees"):  # iRacing has written the same angle in three ways
+        return "deg"
     return "in" if text == '"' else text
 
 
@@ -56,6 +70,24 @@ class Setting:
     def is_reading(self) -> bool:
         return bool(_READINGS.search(self.name))
 
+    @property
+    def is_derived(self) -> bool:
+        return bool(_DERIVED.search(self.name))
+
+    @property
+    def value(self) -> tuple:
+        """What to compare: the same for '-4.0 deg' and '-4.0°'."""
+        number, unit = parse_value(self.text)
+        return (self.text.strip(),) if number is None else (number, unit)
+
+
+def place(s: Setting) -> tuple[str, str]:
+    """A setting's name and axle ("front", "rear" or ""), from its own name or else its section."""
+    if own := re.match(r"(Front|Rear)(?=[A-Z])", s.name):
+        return s.name[own.end() :], own[1].lower()
+    section = re.match(r"(?:Left|Right)?(Front|Rear)", s.section.split(" / ")[-1])
+    return s.name, section[1].lower() if section else ""
+
 
 @dataclass
 class Setup:
@@ -68,8 +100,12 @@ class Setup:
     @property
     def setup_id(self) -> str:
         """Same car and same garage values give the same ID, whatever the file is called."""
-        rows = sorted((s.section, s.name, s.text) for s in self.settings if not s.is_reading)
+        rows = sorted((s.section, s.name, s.value) for s in self.settings if not s.is_reading)
         return hashlib.sha256(repr((self.car, rows)).encode()).hexdigest()[:12]
+
+    @property
+    def fuel(self) -> float | None:
+        return next((s.number for s in self.settings if s.name == "FuelLevel"), None)
 
     def get(self, section: str, name: str) -> Setting:
         for s in self.settings:
@@ -93,6 +129,48 @@ class Setup:
             for key in sorted(mine.keys() | theirs.keys())
             if mine.get(key) != theirs.get(key)
         ]
+
+    def changes(self, other: Setup) -> list[tuple[Setting | None, Setting | None]]:
+        """The settings a driver would have had to change to get from this setup to `other`.
+
+        Fuel is left out, and so are ride heights that differ only because of it.
+        """
+        mine, theirs = (
+            {(s.section, s.name): s for s in x.settings if not (s.is_reading or s.is_derived)}
+            for x in (self, other)
+        )
+        extra = (other.fuel or 0) - (self.fuel or 0) if self.fuel and other.fuel else 0
+        out = []
+        for key in dict.fromkeys([*mine, *theirs]):
+            a, b = mine.get(key), theirs.get(key)
+            if key[1] == "FuelLevel" or (a and b and a.value == b.value):
+                continue
+            if key[1] == "RideHeight" and a and b and _fuel_explains(a, b, extra):
+                continue
+            out.append((a, b))
+        return out
+
+
+def _fuel_explains(a: Setting, b: Setting, extra: float) -> bool:
+    if a.unit != "mm" or b.unit != "mm" or a.number is None or b.number is None:
+        return False
+    rise = b.number - a.number
+    by_fuel = -extra * _MM_PER_LITRE
+    return min(by_fuel, 0) - _ROUNDING_MM <= rise <= max(by_fuel, 0) + _ROUNDING_MM
+
+
+def alike(found: Iterable[Setup]) -> dict[str, str]:
+    """Maps each setup's ID to the ID of the first setup that is the same apart from fuel."""
+    firsts: list[Setup] = []
+    out: dict[str, str] = {}
+    for setup in found:
+        if setup.setup_id in out:
+            continue
+        same = next((f for f in firsts if f.car == setup.car and not f.changes(setup)), None)
+        if same is None:
+            firsts.append(setup)
+        out[setup.setup_id] = (same or setup).setup_id
+    return out
 
 
 class _GarageParser(HTMLParser):

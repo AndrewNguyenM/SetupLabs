@@ -41,6 +41,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.server.library.files())
         elif url.path == "/api/result":
             self._result(url.query, start=False)
+        elif url.path == "/api/guide":
+            self._ask(url.query, self.server.library.guide)
+        elif url.path == "/api/compare":
+            self._ask(url.query, self.server.library.compare, "with")
         else:
             self._page("index.html" if url.path == "/" else url.path[1:])
 
@@ -53,6 +57,14 @@ class Handler(BaseHTTPRequestHandler):
             self._add(url.query)
         elif url.path == "/api/result":
             self._result(url.query, start=True)
+        elif url.path == "/api/test/start":
+            self._ask(url.query, self.server.library.start_trial, "fix")
+        elif url.path == "/api/test/finish":
+            self._ask(url.query, lambda car, track: self.server.library.end_trial(car, track, True))
+        elif url.path == "/api/test/drop":
+            self._ask(
+                url.query, lambda car, track: self.server.library.end_trial(car, track, False)
+            )
         else:
             self._fail(HTTPStatus.NOT_FOUND, "There is nothing here.")
 
@@ -71,14 +83,18 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _result(self, query: str, start: bool) -> None:
+        self._ask(query, lambda car, track: self.server.library.result(car, track, start))
+
+    def _ask(self, query: str, answer, *names: str) -> None:
+        """Answers a question about one car and track, and any other values it needs."""
         asked = parse_qs(query)
         try:
-            car, track = asked["car"][0], asked["track"][0]
+            values = [asked[name][0] for name in ("car", "track", *names)]
         except KeyError:
             self._fail(HTTPStatus.BAD_REQUEST, "Pick a car and a track.")
             return
         try:
-            self._json(self.server.library.result(car, track, start))
+            self._json(answer(*values))
         except ValueError as error:
             self._fail(HTTPStatus.NOT_FOUND, str(error))
 

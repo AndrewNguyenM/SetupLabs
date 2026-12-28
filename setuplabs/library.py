@@ -12,13 +12,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ibt, results
+from . import guide, ibt, noise, results, setups, trial
 from .lap import usable
 from .report import study
 
-FORMAT = 2  # raise this when a stored result would no longer fit the app
+SCAN_FORMAT = 2  # raise this when what is kept about each file changes
+FORMAT = 3  # raise this when a stored result would no longer fit the app
 MAX_FILES = 20  # telemetry files one analysis reads. More add minutes and little accuracy
 QUIET_S = 20  # a file touched more recently than this may still be recording
+MAX_SHEET = 1 << 20
 READ_ERRORS = (ValueError, KeyError, OSError, IndexError, TypeError, ArithmeticError)
 
 
@@ -57,10 +59,13 @@ class Library:
         self.folder, self.home, self.quiet = folder, home, quiet
         self.added = home / "added"
         self.finished = home / "results"
-        for path in (self.added, self.finished):
+        self.sheets = home / "setups"  # garage exports
+        for path in (self.added, self.finished, self.sheets):
             path.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._scans: dict[str, dict] = _read_json(home / "files.json", {})
+        kept = _read_json(home / "files.json", {})
+        self._scans: dict[str, dict] = kept["scans"] if kept.get("format") == SCAN_FORMAT else {}
+        self._trials: list[dict] = _read_json(home / "tests.json", [])
         self._jobs: dict[str, Job] = {}
         self._queue: list[tuple[str, str, str, list]] = []
         self._wake = threading.Condition(self._lock)
@@ -105,7 +110,8 @@ class Library:
         return {
             "folder": str(self.folder),
             "folderFound": self.folder.is_dir(),
-            "files": known,
+            "files": [{k: v for k, v in s.items() if k not in ("garage", "times")} for s in known],
+            "sheets": sorted(path.name for path in self.sheets.iterdir()),
             "waiting": waiting,
         }
 
@@ -118,7 +124,10 @@ class Library:
                     if not new:
                         kept = {mark for _, mark in paths.values()}
                         self._scans = {m: s for m, s in self._scans.items() if m in kept}
-                        _write_json(self.home / "files.json", self._scans)
+                        _write_json(
+                            self.home / "files.json",
+                            {"format": SCAN_FORMAT, "scans": self._scans},
+                        )
                         return
                 path, mark = new[0]
                 found = scan(path)
@@ -131,8 +140,15 @@ class Library:
     def add(self, name: str, source, size: int) -> dict:
         """Copies in one file from the app's file picker, and rejects it if it can't be read."""
         name = re.sub(r"[^\w .()\-]", "_", re.split(r"[\\/]", name)[-1]).strip(" .")
+        if name.lower().endswith((".htm", ".html")):
+            return self._add_sheet(name, source, size)
+        if name.lower().endswith(".sto"):
+            raise ValueError(
+                "iRacing encrypts .sto files. Open the setup in iRacing's garage, export it, and "
+                "add the .htm file instead."
+            )
         if not name.lower().endswith(".ibt"):
-            raise ValueError("Only .ibt files can be added.")
+            raise ValueError("Only .ibt telemetry and .htm garage exports can be added.")
         part = self.added / f"{name}.{threading.get_ident()}.part"
         try:
             with part.open("wb") as out:
@@ -148,6 +164,155 @@ class Library:
         finally:
             part.unlink(missing_ok=True)
         return found
+
+    def _add_sheet(self, name: str, source, size: int) -> dict:
+        if size > MAX_SHEET:
+            raise ValueError("This is too large to be a garage export.")
+        part = self.home / f"{threading.get_ident()}.part"
+        try:
+            part.write_bytes(source.read(size))
+            try:
+                setups.load_html(part)
+            except ValueError:
+                raise ValueError("This is not an iRacing garage export.") from None
+            part.replace(self.sheets / name)
+        finally:
+            part.unlink(missing_ok=True)
+        return {"name": name, "sheet": True, "usable": 0}
+
+    # Setup guide
+
+    def _runs(self, car: str, track: str = "") -> list[dict]:
+        """What is known about the files of one car that hold a setup, oldest first."""
+        paths = self._paths()
+        with self._lock:
+            found = [self._scans[mark] for _, mark in paths.values() if mark in self._scans]
+        found = [s for s in found if s["car"] == car and s["garage"]]
+        if track:
+            found = [s for s in found if s["track"] == track]
+        return sorted(found, key=lambda s: s["recorded"])
+
+    def _current(self, car: str, track: str) -> tuple[list[dict], dict]:
+        """The runs at one track, and the one whose setup counts as the driver's own."""
+        runs = self._runs(car, track)
+        driven = [run for run in runs if run["times"]]
+        if not driven:
+            raise ValueError(f"There are no usable laps with a setup for the {car} at {track}.")
+        return runs, driven[-1]
+
+    def _open_trial(self, car: str, track: str) -> dict | None:
+        here = (t for t in self._trials if (t["car"], t["track"]) == (car, track))
+        return next((t for t in here if t["state"] == "open"), None)
+
+    def guide(self, car: str, track: str) -> dict:
+        """Setup advice for the setup last driven here, and any test under way."""
+        if waiting := self.files()["waiting"]:  # this also starts reading any new files
+            return {"waiting": waiting}
+        runs, current = self._current(car, track)
+        with self._lock:
+            test = self._open_trial(car, track)
+            done = [
+                t
+                for t in self._trials
+                if (t["car"], t["track"], t["state"]) == (car, track, "done")
+            ]
+        mine = _setup_in(current)
+        if test:
+            mine = _setup_of(test["baseline"], car)
+        problems = guide.advice(mine)
+        tried = {
+            t["fix"]["id"]: t["result"]
+            for t in done
+            if not _setup_of(t["baseline"], car).changes(mine)
+        }
+        for problem in problems:
+            for place in problem["places"]:
+                for fix in place["fixes"]:
+                    fix["tried"] = tried.get(fix["id"])
+        same = [r["times"] for r in runs if not mine.changes(_setup_in(r))]
+        try:
+            visible = noise.measure(same).smallest_visible_gain(trial.GOAL["change"])
+        except ValueError:
+            visible = None
+        others = {}
+        for run in reversed(self._runs(car)):
+            theirs = _setup_in(run)
+            if mine.changes(theirs) and not any(
+                not _setup_in(o).changes(theirs) for o in others.values()
+            ):
+                others[run["name"]] = run
+        return {
+            "car": car,
+            "track": track,
+            "setup": test["setup"] if test else current["setup"],
+            "when": test["from"] if test else current["when"],
+            "problems": problems,
+            "visible": visible,
+            "test": test and self._progress(test, runs),
+            "done": [
+                {"what": t["fix"], "when": t["from"], "result": t["result"]} for t in reversed(done)
+            ],
+            "others": [
+                {"name": name, "setup": r["setup"], "track": r["track"], "when": r["when"]}
+                for name, r in others.items()
+            ]
+            + [{"name": p.name, "setup": p.name} for p in sorted(self.sheets.iterdir())],
+        }
+
+    def _progress(self, test: dict, runs: list[dict]) -> dict:
+        since = [
+            trial.Run(run["when"], _setup_in(run), run["times"])
+            for run in runs
+            if run["recorded"] > test["after"]
+        ]
+        found = trial.judge(_setup_of(test["baseline"], test["car"]), test["fix"]["id"], since)
+        return {"fix": test["fix"], "from": test["from"], **found}
+
+    def start_trial(self, car: str, track: str, fix_id: str) -> None:
+        runs, current = self._current(car, track)
+        chosen = guide.fix(_setup_in(current), fix_id)
+        with self._lock:
+            if self._open_trial(car, track):
+                raise ValueError("Finish or drop the test you have open first.")
+            self._trials.append(
+                {
+                    "car": car,
+                    "track": track,
+                    "fix": chosen,
+                    "setup": current["setup"],
+                    "from": current["when"],
+                    "after": runs[-1]["recorded"],  # only files newer than this belong to it
+                    "baseline": current["garage"],
+                    "state": "open",
+                }
+            )
+            _write_json(self.home / "tests.json", self._trials)
+
+    def end_trial(self, car: str, track: str, keep: bool) -> None:
+        """Closes the open test. With `keep`, its result is remembered."""
+        runs = self._runs(car, track)
+        with self._lock:
+            test = self._open_trial(car, track)
+            if not test:
+                raise ValueError("There is no test open here.")
+            if keep:
+                found = self._progress(test, runs)
+                if not found["verdict"]:
+                    raise ValueError("There are too few laps to compare yet.")
+                test |= {"state": "done", "result": found["verdict"] | {"laps": found["laps"]}}
+            else:
+                self._trials.remove(test)
+            _write_json(self.home / "tests.json", self._trials)
+
+    def compare(self, car: str, track: str, name: str) -> dict:
+        """The driver's setup next to one from another file or a garage export."""
+        mine = _setup_in(self._current(car, track)[1])
+        run = next((r for r in self._runs(car) if r["name"] == name), None)
+        if run:
+            return guide.compare(mine, _setup_in(run))
+        if name not in {path.name for path in self.sheets.iterdir()}:
+            raise ValueError("That setup is no longer there.")
+        return guide.compare(mine, setups.load_html(self.sheets / name))
 
     # Results
 
@@ -233,7 +398,8 @@ def scan(path: Path, name: str = "") -> dict:
     it is still being copied."""
     name = name or path.name
     out = {"name": name, "recorded": results.recorded(name), "when": "", "car": "",
-           "track": "", "setup": "", "laps": 0, "usable": 0, "error": ""}  # fmt: skip
+           "track": "", "setup": "", "laps": 0, "usable": 0, "error": "",
+           "garage": [], "times": []}  # fmt: skip
     out["when"] = results.run_label(Path(name).stem)
     try:
         file = ibt.load(path, ibt.ANALYSIS_CHANNELS)
@@ -251,7 +417,17 @@ def scan(path: Path, name: str = "") -> dict:
         "setup": re.split(r"[\\/]", setup)[-1],
         "laps": len(laps),
         "usable": len(good),
+        "garage": [[s.section, s.name, s.text] for s in file.setup.settings] if file.setup else [],
+        "times": [lap.lap_time for lap in good],
     }
+
+
+def _setup_of(rows: list[list[str]], car: str, name: str = "") -> setups.Setup:
+    return setups.Setup(car, name, "", [setups.Setting(*row) for row in rows])
+
+
+def _setup_in(run: dict) -> setups.Setup:
+    return _setup_of(run["garage"], run["car"], run["setup"])
 
 
 def _read_json(path: Path, default):
