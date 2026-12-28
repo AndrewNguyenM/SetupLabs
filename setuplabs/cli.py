@@ -107,11 +107,14 @@ def cmd_aero(args):
 
 
 def cmd_analyse(args):
-    laps = []
+    laps, found = [], []
     for path in args.files:
         if Path(path).suffix.lower() == ".ibt":
-            laps += ibt.load(path, ibt.ANALYSIS_CHANNELS).laps()
-    print(analyse(laps, args.track))
+            file = ibt.load(path, ibt.ANALYSIS_CHANNELS)
+            laps += file.laps()
+            if file.setup:
+                found.append(file.setup)
+    print(analyse(laps, args.track, found))
 
 
 def cmd_app(args):

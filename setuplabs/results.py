@@ -278,12 +278,6 @@ def describe(change: Change) -> str:
     return ", ".join(parts)
 
 
-# Figures the garage works out from the settings, and things that don't change how the car drives.
-_NOT_A_SETTING = re.compile(
-    r"CornerWeight|CrossWeight|FWtdist|NoseWeight|FrontDownforce|Balance$|^LD$|DownforceToDrag"
-    r"|Defl$|FenderHeight|SplitterHeight|^SpeedIn|TorsionBarTurns|Light|Led|Dash|FuelLowWarning"
-    r"|FuelTarget|ThrottleShape"
-)
 _WORDS = {
     "Arb": "anti-roll bar", "Ls": "low-speed", "Hs": "high-speed", "Low Speed": "low-speed",
     "High Speed": "high-speed", "Comp": "compression", "Rbd": "rebound", "Cyl": "cylinder",
@@ -296,7 +290,7 @@ def garage(setup: Setup, judged: dict) -> dict:
     can = {IDEAS[name][1].removeprefix("Front") for name in judged}
     rows: dict[str, dict[str, list[str]]] = {}
     for s in setup.settings:
-        if s.is_reading or _NOT_A_SETTING.search(s.name):
+        if s.is_reading or s.is_derived:
             continue
         name, side = _side(s)
         value = _tidy(s.text)
