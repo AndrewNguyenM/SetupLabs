@@ -1,0 +1,6 @@
+# Only what the server needs, so telemetry lying around is never uploaded.
+*
+!pyproject.toml
+!README.md
+!setuplabs
+**/__pycache__

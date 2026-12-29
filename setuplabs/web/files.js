@@ -1,6 +1,7 @@
-import { ask, count, draw, html, resultPath, sentence, shortTrack } from './common.js';
+import { askTwice } from './account.js';
+import { ask, count, draw, html, resultPath, sendFile, sentence, shortTrack } from './common.js';
 
-export function showFiles(page, pick) {
+export function showFiles(page, pick, hosted) {
   const state = { library: null, chosen: pick.get(), answer: null, note: '', adding: false };
   let gone = false;
   let timer = 0;
@@ -26,7 +27,14 @@ export function showFiles(page, pick) {
       if (!state.library.waiting) choose(usable[0] ?? null);
     } else if (!state.answer) check();
     show();
-    timer = setTimeout(refresh, state.library.waiting ? 800 : 10000);
+    timer = setTimeout(next, state.library.waiting ? 800 : 10000);
+  }
+
+  /** A hidden page stops asking, so that a server with nothing to do can go to sleep. */
+  function next() {
+    if (gone) return;
+    if (document.hidden) document.addEventListener('visibilitychange', next, { once: true });
+    else refresh();
   }
 
   function choose(file) {
@@ -55,19 +63,21 @@ export function showFiles(page, pick) {
   }
 
   function show() {
-    const { files, waiting, folder, folderFound } = state.library;
+    const { files, waiting, folder, folderFound, sheets, others } = state.library;
     const laps = files.reduce((sum, f) => sum + f.usable, 0);
     const cars = new Set(files.filter((f) => f.car).map((f) => f.car)).size;
     $('#total').textContent = waiting ? `Reading your files. ${waiting} to go.`
       : files.length ? `${count(files.length, 'file')}, ${count(laps, 'usable lap')}, ${count(cars, 'car')}.` : 'No telemetry yet.';
-    $('#folder').textContent = folderFound ? `New files in ${folder} show up by themselves. You can also add .ibt files from anywhere else.`
+    $('#folder').textContent = hosted ? 'iRacing saves telemetry in Documents\\iRacing\\telemetry. Press Alt+L in the car to record. Files you add are kept in your account.'
+      : folderFound ? `New files in ${folder} show up by themselves. You can also add .ibt files from anywhere else.`
       : `There is no folder at ${folder}. Add .ibt files here, or start the app with --folder.`;
     // Redrawing would lose the keyboard focus, so only do it when something changed.
-    const key = JSON.stringify([files, state.chosen]);
+    const key = JSON.stringify([files, sheets, others, state.chosen]);
     if (key === show.last && $('#chosen')) return;
     show.last = key;
     const focused = document.activeElement?.dataset?.cell;
-    draw($('#library'), html`${files.length > 0 && grid(files, state.chosen)}<div id="chosen" style="margin-top:40px"></div>${broken(files)}`);
+    draw($('#library'), html`${files.length > 0 && grid(files, state.chosen)}<div id="chosen" style="margin-top:40px"></div>${broken(files)}${extras([...sheets, ...others])}`);
+    removable($('#library'));
     page.querySelectorAll('[data-cell]').forEach((cell) => cell.addEventListener('click', () => {
       const [car, track] = JSON.parse(cell.dataset.cell);
       choose({ car, track });
@@ -88,9 +98,27 @@ export function showFiles(page, pick) {
     const [text, action] = status(state.answer, files);
     draw(box, html`<div class="split" style="align-items:center"><div><h3 class="x" style="font-size:26px">${car} at ${shortTrack(track)}</h3><p class="soft" style="margin-top:6px" role="status">${text}</p></div>
       ${action === 'open' ? html`<a class="go" href="#/result">Open the result</a>` : action && html`<button class="go" id="analyze">${action}</button>`}</div>
-      <div class="scroll" tabindex="0" role="region" aria-label="Files" style="margin-top:16px"><table class="rows" style="min-width:560px"><thead><tr><th scope="col" style="width:30%">Recorded</th><th scope="col" style="width:34%">Setup</th><th scope="col">Laps</th><th scope="col">Usable</th></tr></thead>
-      <tbody>${files.map((f) => html`<tr><th scope="row">${f.when}</th><td>${f.setup || 'None in the file'}</td><td>${f.laps}</td><td>${f.usable}</td></tr>`)}</tbody></table></div>`);
+      <div class="scroll" tabindex="0" role="region" aria-label="Files" style="margin-top:16px"><table class="rows" style="min-width:560px"><thead><tr><th scope="col" style="width:30%">Recorded</th><th scope="col" style="width:34%">Setup</th><th scope="col">Laps</th><th scope="col">Usable</th><th scope="col"><span class="unseen">Remove</span></th></tr></thead>
+      <tbody>${files.map((f) => html`<tr><th scope="row">${f.when}</th><td>${f.setup || 'None in the file'}</td><td>${f.laps}</td><td>${f.usable}</td><td>${f.added && remover(f.name)}</td></tr>`)}</tbody></table></div>`);
+    removable(box);
     $('#analyze')?.addEventListener('click', () => check(true));
+  }
+
+  function removable(box) {
+    box.querySelectorAll('[data-remove]').forEach((button) => {
+      if (button.dataset.ready) return;
+      button.dataset.ready = '1';
+      askTwice(button, 'Delete it?', async () => {
+        try {
+          await ask(`/api/files/remove?${new URLSearchParams({ name: button.dataset.remove })}`, { method: 'POST' });
+          say('');
+          state.answer = null;
+        } catch (error) {
+          say(error.message);
+        }
+        if (!gone) refresh();
+      });
+    });
   }
 
   async function add(files) {
@@ -101,9 +129,10 @@ export function showFiles(page, pick) {
     let sheets = 0;
     let laps = 0;
     for (const [i, file] of files.entries()) {
-      say(`Adding ${i + 1} of ${files.length}: ${file.name}`);
+      const what = `Adding ${i + 1} of ${files.length}: ${file.name}`;
+      say(what);
       try {
-        const added = await ask(`/api/files?${new URLSearchParams({ name: file.name })}`, { method: 'POST', body: file });
+        const added = await sendFile(file, (part) => say(part < 1 ? `${what} (${Math.floor(part * 100)}%)` : `${what} (reading it)`));
         done += 1;
         if (added.sheet) sheets += 1;
         else if (added.lap) laps += 1;
@@ -179,4 +208,11 @@ function grid(files, chosen) {
 function broken(files) {
   const bad = files.filter((f) => f.error);
   return bad.length > 0 && html`<p class="soft" style="margin-top:28px">Skipped ${count(bad.length, 'file')} it can't read: ${bad.map((f) => f.name).join(', ')}.</p>`;
+}
+
+const remover = (name) => html`<button class="link" data-remove="${name}" aria-label="Remove ${name}">Remove</button>`;
+
+function extras(names) {
+  return names.length > 0 && html`<h3 style="margin-top:40px">Garage exports and laps to compare with</h3>
+    <table class="rows" style="margin-top:8px"><tbody>${names.map((name) => html`<tr><th scope="row" style="overflow-wrap:anywhere">${name}</th><td>${remover(name)}</td></tr>`)}</tbody></table>`;
 }

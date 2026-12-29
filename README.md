@@ -25,6 +25,7 @@ found a setup change it can justify**, because the ride heights in normal laps b
 | Comparison with another lap | Real Garage 61 laps, but only the driver's own so far |
 | Setup guide | Published advice, not proven on laps. Tests compared on real laps from one setup |
 | App | 33 real files from 7 cars, in Chromium on Linux. Not yet on Windows |
+| Website with accounts | In a container like the real server, with real files. Not yet on Fly.io |
 | Optimizer | Suggests changes on a synthetic car, refuses on the real one |
 
 ## The app
@@ -54,12 +55,17 @@ track, then press Analyze. That usually takes a minute or two the first time and
   are general advice, not results. A guided test drive (your setup, the change, your setup again) then
   shows whether one works for you. It can also test a whole setup, such as one you bought, the same way.
   You can compare any two setups' settings too.
-- **Files**: what you have driven. Files from elsewhere can be added here.
+- **Files**: what you have driven. Files from elsewhere can be added here, and removed again.
 
 Everything stays on your computer. The app only answers requests from the computer it runs on, never
 writes to the telemetry folder, and keeps its own files in `.setuplabs` in your home folder. Use
 `--folder` if your telemetry is somewhere else. One analysis reads at most 20 files of a car, starting
 with the track you picked.
+
+## As a website
+
+SetupLabs can also run on a server, where people sign up with their email address and each have a private
+library. [HOSTING.md](HOSTING.md) says how to put it online.
 
 ## Command line
 
