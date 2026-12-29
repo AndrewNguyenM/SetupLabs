@@ -29,12 +29,12 @@ def payload(study: Study, setup: Setup | None = None) -> dict:
     best = next(i for i, lap in enumerate(laps) if lap is study.best)
     length = float(study.best.distance()[-1])
     points = int(np.clip(length / METRES_PER_POINT, 400, 3000))
-    traces = [_trace(lap, points) for lap in laps]
+    traces = [trace(lap, points) for lap in laps]
     runs = list(dict.fromkeys(lap.run_id for lap in laps))
     track_map = _map(study.best, points)
     losses = find_losses(laps)
-    for lap, trace in zip(laps, traces, strict=True):
-        trace |= {"run": runs.index(lap.run_id), "number": lap.lap_number, "time": lap.lap_time}
+    for lap, drawn in zip(laps, traces, strict=True):
+        drawn |= {"run": runs.index(lap.run_id), "number": lap.lap_number, "time": lap.lap_time}
     zones, elsewhere = _zones(laps, length)
     for zone in zones:
         zone["pin"] = _pin(track_map, zone["at"]) if track_map else None
@@ -87,7 +87,7 @@ def _setup_name(setup: Setup | None) -> str:
     return re.split(r"[\\/]", setup.name)[-1] if setup else ""
 
 
-def _trace(lap: Lap, points: int) -> dict:
+def trace(lap: Lap, points: int) -> dict:
     """The lap at evenly spaced positions, so that any two laps can be compared."""
     where = lap_position(lap)
     grid = np.arange(points) / points

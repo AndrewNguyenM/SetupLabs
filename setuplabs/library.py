@@ -12,8 +12,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import guide, ibt, noise, results, setups, trial
-from .lap import usable
+from . import garage61, guide, ibt, noise, reference, results, setups, trial
+from .lap import BASIC_CHANNELS, Lap, usable
 from .report import study
 
 SCAN_FORMAT = 2  # raise this when what is kept about each file changes
@@ -21,6 +21,7 @@ FORMAT = 5  # raise this when a stored result would no longer fit the app
 MAX_FILES = 20  # telemetry files one analysis reads. More add minutes and little accuracy
 QUIET_S = 20  # a file touched more recently than this may still be recording
 MAX_SHEET = 1 << 20
+MAX_LAP = 64 << 20
 READ_ERRORS = (ValueError, KeyError, OSError, IndexError, TypeError, ArithmeticError)
 
 
@@ -60,11 +61,13 @@ class Library:
         self.added = home / "added"
         self.finished = home / "results"
         self.sheets = home / "setups"  # garage exports
-        for path in (self.added, self.finished, self.sheets):
+        self.others = home / "laps"  # Garage61 laps to compare with
+        for path in (self.added, self.finished, self.sheets, self.others):
             path.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         kept = _read_json(home / "files.json", {})
         self._scans: dict[str, dict] = kept["scans"] if kept.get("format") == SCAN_FORMAT else {}
+        self._read: dict[str, Lap] = {}
         self._trials: list[dict] = _read_json(home / "tests.json", [])
         self._jobs: dict[str, Job] = {}
         self._queue: list[tuple[str, str, str, list]] = []
@@ -142,13 +145,17 @@ class Library:
         name = re.sub(r"[^\w .()\-]", "_", re.split(r"[\\/]", name)[-1]).strip(" .")
         if name.lower().endswith((".htm", ".html")):
             return self._add_sheet(name, source, size)
+        if name.lower().endswith(".csv"):
+            return self._add_lap(name, source, size)
         if name.lower().endswith(".sto"):
             raise ValueError(
                 "iRacing encrypts .sto files. Open the setup in iRacing's garage, export it, and "
                 "add the .htm file instead."
             )
         if not name.lower().endswith(".ibt"):
-            raise ValueError("Only .ibt telemetry and .htm garage exports can be added.")
+            raise ValueError(
+                "Only .ibt telemetry, .htm garage exports and Garage 61 .csv laps can be added."
+            )
         part = self.added / f"{name}.{threading.get_ident()}.part"
         try:
             with part.open("wb") as out:
@@ -179,6 +186,63 @@ class Library:
         finally:
             part.unlink(missing_ok=True)
         return {"name": name, "sheet": True, "usable": 0}
+
+    def _add_lap(self, name: str, source, size: int) -> dict:
+        if size > MAX_LAP:
+            raise ValueError("This is too large to be one lap.")
+        part = self.home / f"{threading.get_ident()}.part"
+        try:
+            part.write_bytes(source.read(size))
+            try:
+                lap = garage61.load(part, name)
+            except READ_ERRORS:
+                raise ValueError(
+                    "This is not a lap from Garage 61, or it has been renamed. The car, track and "
+                    "lap time are only in the file's name, so keep the name it came with."
+                ) from None
+            if lap.data[list(BASIC_CHANNELS)].isna().any(axis=None):
+                raise ValueError("This lap has gaps in it.")
+            part.replace(self.others / name)
+        finally:
+            part.unlink(missing_ok=True)
+        return {"name": name, "lap": True, "usable": 0}
+
+    # Laps from other drivers
+
+    def _others(self, car: str, track: str, length: float) -> dict[str, Lap]:
+        """The added laps of this car at this track, quickest first."""
+        found = {}
+        for path in self.others.iterdir():
+            mark = f"{path.name}|{path.stat().st_mtime_ns}"
+            if mark not in self._read:
+                self._read[mark] = garage61.load(path)
+            lap = self._read[mark]
+            if lap.car == car and reference.same_track(lap, track, length):
+                found[path.name] = lap
+        return dict(sorted(found.items(), key=lambda item: item[1].lap_time))
+
+    def _finished(self, car: str, track: str) -> dict:
+        found = self.result(car, track)
+        if found["state"] != "ready":
+            raise ValueError("Analyze your own laps here first.")
+        return found["result"]
+
+    def references(self, car: str, track: str) -> list[dict]:
+        """The laps there are to compare with."""
+        laps = self._others(car, track, self._finished(car, track)["length"])
+        return [
+            {"name": name, "driver": garage61.parse_name(name)["driver"], "time": lap.lap_time}
+            for name, lap in laps.items()
+        ]
+
+    def reference(self, car: str, track: str, name: str) -> dict:
+        """Where one of those laps is quicker than this driver's usual one."""
+        mine = self._finished(car, track)
+        lap = self._others(car, track, mine["length"]).get(name)
+        if lap is None:
+            raise ValueError("That lap is no longer there.")
+        drawn = results.trace(lap, len(mine["laps"][0]["clock"]))
+        return reference.compare(mine, lap, drawn)
 
     # Setup guide
 
