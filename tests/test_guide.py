@@ -5,7 +5,7 @@ from test_app import ask, files, server  # noqa: F401, the fixture
 from test_importers import INFO, garage_tree, ibt_session, write_garage, write_ibt
 
 from setuplabs import guide, trial
-from setuplabs.setups import from_nested, parse_value
+from setuplabs.setups import Setting, from_nested, parse_value
 
 HERE = "car=Test+GT3&track=Circuit+de+Spa"
 
@@ -151,9 +151,74 @@ def test_a_finished_test_is_remembered(server, tmp_path):  # noqa: F811
     library._progress = lambda test, runs: {
         "verdict": {"says": "slower", "gain": -0.4, "low": -0.6, "high": -0.2},
         "laps": {"before": 4, "change": 8, "after": 4},
+        "other": None,
     }
     library.end_trial(car, track, keep=True)
     found = library.guide(car, track)
     assert found["test"] is None and found["done"][0]["result"]["says"] == "slower"
     fixes = found["problems"][0]["places"][1]["fixes"]
     assert next(f for f in fixes if f["id"] == "front springs -")["tried"]["says"] == "slower"
+
+
+def whole(*runs):
+    """A test of a whole setup, from (setup, lap times) in the order driven."""
+    return trial.judge(mclaren(), None, [trial.Run(str(i), *run) for i, run in enumerate(runs)])
+
+
+def test_a_whole_setup_is_judged_as_one_change():
+    base, shop = mclaren(), mclaren(rear="3", front="2", wing="8.5 degrees")
+    shop.name = "shop"
+    slow, quick = [100.0, 100.1, 99.9, 100.0], [99.4, 99.5, 99.3, 99.4]
+    found = whole((base, slow), (shop, quick), (shop, quick), (base, slow))
+    assert found["complete"] and found["verdict"]["says"] == "faster"
+    assert found["other"]["name"] == "shop" and found["other"]["fuel"] is None
+    assert len(found["other"]["differences"]["rows"]) == 3
+
+
+def test_a_third_setup_is_left_out():
+    base, shop, tried = mclaren(), mclaren(rear="3", front="2"), mclaren(wing="9.5 degrees")
+    laps = [100.0, 100.1, 99.9, 100.0]
+    found = whole((base, laps), (tried, laps[:1]), (shop, laps), (shop, laps), (base, laps))
+    assert [run["part"] for run in found["runs"]] == [
+        "before",
+        "other",
+        "change",
+        "change",
+        "after",
+    ]
+    assert found["runs"][1]["note"] == "a third setup"
+    assert whole((base, laps))["other"] is None and whole()["laps"]["before"] == 0
+
+
+def test_different_fuel_is_pointed_out():
+    def fuelled(litres, **new):
+        setup = mclaren(**new)
+        setup.settings.append(Setting("Chassis / Rear", "FuelLevel", f"{litres} L"))
+        return setup
+
+    def warning(litres):
+        run = trial.Run("1", fuelled(litres, rear="3"), [100.0])
+        return trial.judge(fuelled(40), None, [run])["other"]["fuel"]
+
+    assert warning(41) is None and warning(100) == [40, 100]
+
+
+def test_a_whole_setup_test_through_the_app(server, tmp_path):  # noqa: F811
+    files(server)
+    assert ask(server, "POST", f"/api/test/start?{HERE}&fix=whole")[0] == 200
+    other = INFO.replace("ArbBlades: 3", "ArbBlades: 5")
+    path = tmp_path / "telemetry" / "test_spa 2026-01-03 03-04-05.ibt"
+    write_ibt(path, ibt_session(), other)
+    files(server)
+    test = json.loads(ask(server, "GET", f"/api/guide?{HERE}")[1])["test"]
+    assert test["fix"] is None and test["laps"] == {"before": 0, "change": 1, "after": 0}
+    assert test["other"]["differences"]["rows"]
+
+    library = server.library
+    verdict = {"says": "faster", "gain": 0.4, "low": 0.2, "high": 0.6}
+    found = library._progress(library._open_trial("Test GT3", "Circuit de Spa"), [])
+    other = {"name": "shop", "fuel": [40, 100], "differences": {}}
+    library._progress = lambda test, runs: found | {"verdict": verdict, "other": other}
+    library.end_trial("Test GT3", "Circuit de Spa", keep=True)
+    (done,) = library.guide("Test GT3", "Circuit de Spa")["done"]
+    assert (done["what"], done["name"], done["result"]["fuel"]) == (None, "shop", [40, 100])

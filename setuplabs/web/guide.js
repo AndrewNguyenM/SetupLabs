@@ -1,6 +1,6 @@
 import { ask, count, draw, html, inWords, sentence, shortTrack } from './common.js';
 
-const PARTS = [['before', 'Your setup'], ['change', 'The change'], ['after', 'Your setup again']];
+const partsOf = (t) => [['before', 'Your setup'], ['change', t.fix ? 'The change' : 'The other setup'], ['after', 'Your setup again']];
 const query = (chosen, more = {}) => new URLSearchParams({ car: chosen.car, track: chosen.track, ...more });
 
 /** General setup advice, and the test drive that shows whether a change works for this driver. */
@@ -49,7 +49,7 @@ export function showGuide(page, chosen) {
     draw(page, html`<section class="first"><p class="where">${chosen.car} at ${shortTrack(chosen.track)}, ${g.setup || 'setup without a name'} <a href="#/files">Change</a></p>
       ${state.note && html`<p class="warn" role="alert" style="margin-top:14px">${state.note}</p>`}
       ${g.test ? testing(g.test) : advice(g, state)}</section>
-      ${g.done.length > 0 && history(g.done)}${g.others.length > 0 ? comparing(g, state) : noOthers()}`);
+      ${!g.test && wholeSetup(g)}${g.done.length > 0 && history(g.done)}${g.others.length > 0 ? comparing(g, state) : noOthers()}`);
     page.querySelectorAll('[data-problem]').forEach((b) => b.addEventListener('click', () => {
       state.problem = b.dataset.problem;
       const { places } = g.problems.find((p) => p.id === state.problem);
@@ -108,43 +108,58 @@ function card(fix, first) {
     <button class="${first ? 'go' : 'open'}" data-fix="${fix.id}">Test this</button></article>`;
 }
 
+/** Starts a test of a setup from anywhere, against the one last driven here. */
+function wholeSetup(g) {
+  return html`<section class="panel"><h2>Test a whole setup</h2><p class="lede">Find out if a setup you bought or downloaded is faster for you. Drive four laps on yours, eight on the other one, then four on yours again.</p>
+    <p class="soft" style="margin-top:14px;max-width:48em">Yours is ${g.setup ? html`<strong>${g.setup}</strong>` : 'the setup without a name'}, the one you last drove here on ${g.when}. To use another as yours, drive a few laps on it first. You don\u2019t need to add the other one. An .sto file is fine: load it in iRacing, and SetupLabs reads its settings from your telemetry.${g.visible !== null && ` Your laps vary, so only a difference of about ${g.visible.toFixed(1)} s or more is likely to show.`}</p>
+    <div class="actions" style="margin-top:24px"><button class="go" data-fix="whole" data-key="whole">Start this test</button></div></section>`;
+}
+
 function testing(t) {
-  const next = PARTS.find(([part]) => t.laps[part] < t.goal[part]);
-  const what = `${t.fix.setting}, ${t.fix.do.charAt(0).toLowerCase()}${t.fix.do.slice(1)}`;
-  return html`<h1 style="margin-top:10px">${t.verdict && t.complete ? headline(t.verdict) : `Testing: ${what}`}</h1>
-    ${t.verdict && html`<p class="lede">${t.complete ? `You tested: ${what}. ` : 'So far: '}${range(t.verdict)}</p>`}
+  const parts = partsOf(t);
+  const next = parts.find(([part]) => t.laps[part] < t.goal[part]);
+  const what = t.fix ? changeName(t.fix) : t.other?.name || 'another setup';
+  return html`<h1 style="margin-top:10px">${t.verdict && t.complete ? headline(t.verdict, t.fix) : `Testing: ${what}`}</h1>
+    ${t.verdict && html`<p class="lede">${t.complete ? `You tested: ${what}. ` : 'So far: '}${range(t.verdict, t.fix)}</p>`}
+    ${t.other?.fuel && html`<p class="warn" style="margin-top:20px">${fuelNote(t.other.fuel)}</p>`}
     ${next && html`<p class="lede">${step(next[0], t)}</p>`}
-    <div class="parts">${PARTS.map(([part, label], i) => html`<div class="part ${next?.[0] === part ? 'now' : ''}"><div class="split"><strong>${i + 1}. ${label}</strong><span>${t.laps[part] > t.goal[part] ? `${t.laps[part]} laps, ${t.goal[part]} needed` : `${t.laps[part]} of ${t.goal[part]} laps`}</span></div>
+    <div class="parts">${parts.map(([part, label], i) => html`<div class="part ${next?.[0] === part ? 'now' : ''}"><div class="split"><strong>${i + 1}. ${label}</strong><span>${t.laps[part] > t.goal[part] ? `${t.laps[part]} laps, ${t.goal[part]} needed` : `${t.laps[part]} of ${t.goal[part]} laps`}</span></div>
       <span class="bar" aria-hidden="true"><span class="${next?.[0] === part ? 'hot' : ''}" style="width:${Math.min(100, (t.laps[part] / t.goal[part]) * 100)}%"></span></span>
-      <p class="soft small">${part === 'change' ? `${t.fix.now} now${t.fix.target ? `, then ${t.fix.target}` : ''}. ${t.fix.do}.` : 'Exactly as you saved it.'}</p></div>`)}</div>
-    ${t.fix.warning && html`<p class="warn" style="margin-top:20px">${t.fix.warning}</p>`}
+      <p class="soft small">${part !== 'change' ? 'Exactly as you saved it.' : t.fix ? `${t.fix.now} now${t.fix.target ? `, then ${t.fix.target}` : ''}. ${t.fix.do}.` : t.other?.name || 'Load it in iRacing as it came, and don\u2019t adjust it between runs.'}</p></div>`)}</div>
+    ${t.fix?.warning && html`<p class="warn" style="margin-top:20px">${t.fix.warning}</p>`}
     <ul class="tips"><li>Keep the weather fixed, and start each part with the same fuel.</li>
       <li>A telemetry file holds only one setup. Press Alt+L in iRacing to stop recording before you change it, then again to start a new file.</li>
       <li>${'Usable laps are counted by themselves as the files appear. If you drive on another computer, add them on the Files screen.'}</li></ul>
     ${t.runs.length > 0 && html`<table class="rows" style="margin-top:22px;max-width:760px"><thead><tr><th scope="col">Recorded</th><th scope="col">Usable laps</th><th scope="col">Counts as</th></tr></thead><tbody>
-      ${t.runs.map((run) => html`<tr><th scope="row">${run.when}</th><td>${run.laps}</td><td>${run.part === 'other' ? `Left out: ${run.note}` : run.part === 'between' ? 'Your setup, between two runs of the change' : PARTS.find(([p]) => p === run.part)[1]}</td></tr>`)}</tbody></table>`}
-    <div class="actions" style="margin-top:28px">${t.verdict && html`<button class="go" id="finish">Finish and keep the result</button>`}<button class="open" id="drop">Drop this test</button></div>`;
+      ${t.runs.map((run) => html`<tr><th scope="row">${run.when}</th><td>${run.laps}</td><td>${run.part === 'other' ? `Left out: ${run.note}` : run.part === 'between' ? 'Your setup, in the middle of the test' : parts.find(([p]) => p === run.part)[1]}</td></tr>`)}</tbody></table>`}
+    <div class="actions" style="margin-top:28px">${t.verdict && html`<button class="go" id="finish">Finish and keep the result</button>`}<button class="open" id="drop">Drop this test</button></div>
+    ${t.other && html`<h2 style="margin-top:48px">What the other setup changes</h2>${differences(t.other.differences, WHOLE_ADVICE)}`}`;
 }
+
+const changeName = (fix) => `${fix.setting}, ${fix.do.charAt(0).toLowerCase()}${fix.do.slice(1)}`;
+const WHOLE_ADVICE = 'The test judges them together, so it can\u2019t say which one helped.';
+
+const fuelNote = ([mine, theirs]) => `The two setups carry different fuel: ${Math.round(mine)} L in yours and ${Math.round(theirs)} L in the other. Extra fuel makes a car slower, so set both to the same amount for a fair test.`;
 
 function step(part, t) {
   const left = t.goal[part] - t.laps[part];
   const laps = `${inWords(left)} ${t.laps[part] ? 'more ' : ''}clean ${left === 1 ? 'lap' : 'laps'}`;
   if (part === 'before') return `Next: drive ${laps} on your setup, without changing anything.`;
-  if (part === 'change') return `Next: make this one change, then drive ${laps}.`;
+  if (part === 'change') return `Next: ${t.fix ? 'make this one change' : 'load the other setup'}, then drive ${laps}.`;
   return `Next: go back to your setup and drive ${laps}. This shows how much of the gap was you getting quicker.`;
 }
 
-const headline = (v) => ({ faster: 'The change was faster.', slower: 'The change was slower.' }[v.says] ?? 'No clear difference.');
+const headline = (v, fix) => (v.says === 'no clear difference' ? 'No clear difference.' : `The ${fix ? 'change' : 'other setup'} was ${v.says}.`);
 
-function range(v) {
+function range(v, fix) {
   const edge = (x) => `${Math.abs(x).toFixed(2)}\u00a0s ${x < 0 ? 'slower' : 'faster'}`;
-  const about = `The change was about ${edge(v.gain)} per lap, and could be anywhere from ${edge(v.low)} to ${edge(v.high)}.`;
+  const about = `The ${fix ? 'change' : 'other setup'} was about ${edge(v.gain)} per lap, and could be anywhere from ${edge(v.low)} to ${edge(v.high)}.`;
   return v.says === 'no clear difference' ? `${about} That's too close to call.` : about;
 }
 
 function history(done) {
   return html`<section class="panel"><h2>What you have tested here</h2><table class="rows" style="margin-top:20px"><thead><tr><th scope="col">Change</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead><tbody>
-    ${done.map(({ what, result }) => html`<tr><th scope="row">${what.setting}: ${what.do.charAt(0).toLowerCase()}${what.do.slice(1)}</th><td>${sentence(result.says)}</td><td>${range(result)}</td></tr>`)}</tbody></table></section>`;
+    ${done.map(({ what, name, result }) => html`<tr><th scope="row">${what ? changeName(what) : `Whole setup: ${name || 'no name'}`}</th><td>${sentence(result.says)}</td><td>${range(result, what)}${result.fuel && ` ${fuelNote(result.fuel)}`}</td></tr>`)}</tbody></table></section>`;
 }
 
 const HOW = 'To add one, open it in iRacing\u2019s garage, export it, and add the .htm file on the Files screen. A telemetry file from another driver works too. iRacing encrypts .sto files, so those can\u2019t be read.';
@@ -157,10 +172,10 @@ function comparing(g, state) {
     <div id="differences" aria-live="polite"></div></section>`;
 }
 
-function differences({ rows, otherUnits, missing }) {
+function differences({ rows, otherUnits, missing }, advice = 'Try them one at a time, or you won\u2019t know which one helped.') {
   const notes = [otherUnits > 0 && `${count(otherUnits, 'setting')} left out because the units differ.`, missing > 0 && `${count(missing, 'setting')} not found in the other setup.`].filter(Boolean).join(' ');
   if (!rows.length) return html`<p class="lede">${notes ? 'The settings they share are the same.' : 'They are the same.'} ${notes}</p>`;
-  return html`<p style="margin-top:22px">${count(rows.length, 'setting differs', 'settings differ')}. Try them one at a time, or you won't know which one helped. ${notes}</p>
+  return html`<p style="margin-top:22px">${count(rows.length, 'setting differs', 'settings differ')}. ${advice} ${notes}</p>
     <table class="rows" style="margin-top:12px;max-width:760px"><thead><tr><th scope="col">Setting</th><th scope="col">Yours</th><th scope="col">Theirs</th></tr></thead>
     <tbody>${rows.map(([name, a, b]) => html`<tr><th scope="row">${name}</th><td>${a}</td><td>${b}</td></tr>`)}</tbody></table>`;
 }

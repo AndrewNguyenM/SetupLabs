@@ -52,7 +52,8 @@ track, then press Analyze. That usually takes a minute or two the first time and
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
 - **Guide**: say what the car is doing and get changes to try, taken from published setup guides. These
   are general advice, not results. A guided test drive (your setup, the change, your setup again) then
-  shows whether one works for you. You can also compare your setup with another one.
+  shows whether one works for you. It can also test a whole setup, such as one you bought, the same way.
+  You can compare any two setups' settings too.
 - **Files**: what you have driven. Files from elsewhere can be added here.
 
 Everything stays on your computer. The app only answers requests from the computer it runs on, never
@@ -100,5 +101,7 @@ A change is only suggested for a test drive if all of these hold:
   can come from those. Its car, track and lap time are only in the file's name, so don't rename it.
 - The guide can't read `.sto` files, because iRacing encrypts them. Open one in iRacing's garage, export
   it, and add the `.htm` file. The names and units in an export have not been checked for every car.
+- A test of a whole setup can't say which of its settings helped. The setup under test is the one driven
+  most since the test began, other than your own.
 - An `.ibt` file holds one setup. A setup changed in the middle of a recording is not noticed.
 - Curvature includes banking at the speed the reference lap was driven.
