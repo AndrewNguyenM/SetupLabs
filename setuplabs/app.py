@@ -6,6 +6,7 @@ import json
 import sys
 import threading
 import webbrowser
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -29,6 +30,76 @@ POLICY = (
 )
 
 
+class Refused(Exception):
+    """An answer other than yes, with words for the person."""
+
+    def __init__(self, status: HTTPStatus, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+# What the app can ask about one car and track, and which other values each question needs.
+READS = {
+    "/api/guide": (Library.guide,),
+    "/api/references": (Library.references,),
+    "/api/reference": (Library.reference, "with"),
+    "/api/compare": (Library.compare, "with"),
+    "/api/result": (Library.result,),
+}
+WRITES = {
+    "/api/test/start": (Library.start_trial, "fix"),
+    "/api/test/finish": (partial(Library.end_trial, keep=True),),
+    "/api/test/drop": (partial(Library.end_trial, keep=False),),
+    "/api/result": (partial(Library.result, start=True),),
+}
+
+
+def answer(library: Library, method: str, path: str, query: str, body=None, length: str = ""):
+    """Answers one request to the app's API, wherever the app is running."""
+    asked = {name: values[0] for name, values in parse_qs(query).items()}
+    if (method, path) == ("GET", "/api/files"):
+        return library.files()
+    if (method, path) == ("POST", "/api/files"):
+        return _add(library, asked.get("name", ""), body, length)
+    if (method, path) == ("POST", "/api/files/remove"):
+        try:
+            return library.remove(asked.get("name", ""))
+        except ValueError as error:
+            raise Refused(HTTPStatus.NOT_FOUND, str(error)) from None
+    work, *names = (READS if method == "GET" else WRITES).get(path, (None,))
+    if not work:
+        raise Refused(HTTPStatus.NOT_FOUND, "There is nothing here.")
+    try:
+        values = [asked[name] for name in ("car", "track", *names)]
+    except KeyError:
+        raise Refused(HTTPStatus.BAD_REQUEST, "Pick a car and a track.") from None
+    try:
+        return work(library, *values)
+    except ValueError as error:
+        raise Refused(HTTPStatus.NOT_FOUND, str(error)) from None
+
+
+def _add(library: Library, name: str, body, length: str) -> dict:
+    size = int(length) if length.isdecimal() else 0
+    if not 0 < size <= MAX_UPLOAD:
+        raise Refused(HTTPStatus.BAD_REQUEST, "The file is empty or too large.")
+    try:
+        return library.add(name, body, size)
+    except ValueError as error:
+        raise Refused(HTTPStatus.BAD_REQUEST, str(error)) from None
+    except OSError as error:
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        raise Refused(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            f"The file could not be saved: {error.strerror or 'the connection was lost'}.",
+        ) from None
+
+
+def web_pages() -> dict[str, bytes]:
+    web = files("setuplabs") / "web"
+    return {p.name: p.read_bytes() for p in web.iterdir() if Path(p.name).suffix in TYPES}
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Server
     protocol_version = "HTTP/1.1"
@@ -37,40 +108,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self._is_local():
             return
         url = urlsplit(self.path)
-        if url.path == "/api/files":
-            self._json(self.server.library.files())
-        elif url.path == "/api/result":
-            self._result(url.query, start=False)
-        elif url.path == "/api/guide":
-            self._ask(url.query, self.server.library.guide)
-        elif url.path == "/api/references":
-            self._ask(url.query, self.server.library.references)
-        elif url.path == "/api/reference":
-            self._ask(url.query, self.server.library.reference, "with")
-        elif url.path == "/api/compare":
-            self._ask(url.query, self.server.library.compare, "with")
+        if url.path == "/api/session":
+            self._json({"hosted": False})
+        elif url.path.startswith("/api/"):
+            self._answer("GET", url)
         else:
             self._page("index.html" if url.path == "/" else url.path[1:])
 
     def do_POST(self):
         # Another website can make a browser send a plain form here, but not this header.
-        if not self._is_local() or not self._is_from_app():
-            return
-        url = urlsplit(self.path)
-        if url.path == "/api/files":
-            self._add(url.query)
-        elif url.path == "/api/result":
-            self._result(url.query, start=True)
-        elif url.path == "/api/test/start":
-            self._ask(url.query, self.server.library.start_trial, "fix")
-        elif url.path == "/api/test/finish":
-            self._ask(url.query, lambda car, track: self.server.library.end_trial(car, track, True))
-        elif url.path == "/api/test/drop":
-            self._ask(
-                url.query, lambda car, track: self.server.library.end_trial(car, track, False)
-            )
-        else:
-            self._fail(HTTPStatus.NOT_FOUND, "There is nothing here.")
+        if self._is_local() and self._is_from_app():
+            self._answer("POST", urlsplit(self.path))
 
     def _is_local(self) -> bool:
         """Turns away requests a website made by pointing its own name at this computer."""
@@ -86,37 +134,14 @@ class Handler(BaseHTTPRequestHandler):
         self._fail(HTTPStatus.FORBIDDEN, "This request did not come from the app.")
         return False
 
-    def _result(self, query: str, start: bool) -> None:
-        self._ask(query, lambda car, track: self.server.library.result(car, track, start))
-
-    def _ask(self, query: str, answer, *names: str) -> None:
-        """Answers a question about one car and track, and any other values it needs."""
-        asked = parse_qs(query)
+    def _answer(self, method: str, url) -> None:
+        size = self.headers.get("Content-Length", "")
         try:
-            values = [asked[name][0] for name in ("car", "track", *names)]
-        except KeyError:
-            self._fail(HTTPStatus.BAD_REQUEST, "Pick a car and a track.")
-            return
-        try:
-            self._json(answer(*values))
-        except ValueError as error:
-            self._fail(HTTPStatus.NOT_FOUND, str(error))
-
-    def _add(self, query: str) -> None:
-        name = parse_qs(query).get("name", [""])[0]
-        try:
-            size = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            size = -1
-        if not 0 < size <= MAX_UPLOAD:
-            self._fail(HTTPStatus.BAD_REQUEST, "The file is empty or too large.")
-            return
-        try:
-            self._json(self.server.library.add(name, self.rfile, size))
-        except ValueError as error:
-            self._fail(HTTPStatus.BAD_REQUEST, str(error))
-        except OSError as error:
-            self._fail(HTTPStatus.INTERNAL_SERVER_ERROR, f"The file could not be saved: {error}")
+            found = answer(self.server.library, method, url.path, url.query, self.rfile, size)
+        except Refused as error:
+            self._fail(error.status, str(error))
+        else:
+            self._json(found)
 
     def _page(self, name: str) -> None:
         body = self.server.pages.get(name)
@@ -156,8 +181,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, library: Library, port: int = PORT):
         self.library = library
-        web = files("setuplabs") / "web"
-        self.pages = {p.name: p.read_bytes() for p in web.iterdir() if Path(p.name).suffix in TYPES}
+        self.pages = web_pages()
         super().__init__(("127.0.0.1", port), Handler)
 
     @property

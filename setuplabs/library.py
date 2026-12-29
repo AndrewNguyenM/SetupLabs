@@ -22,6 +22,7 @@ MAX_FILES = 20  # telemetry files one analysis reads. More add minutes and littl
 QUIET_S = 20  # a file touched more recently than this may still be recording
 MAX_SHEET = 1 << 20
 MAX_LAP = 64 << 20
+MAX_KEPT_LAPS = 40  # laps to compare with that stay in memory
 READ_ERRORS = (ValueError, KeyError, OSError, IndexError, TypeError, ArithmeticError)
 
 
@@ -49,15 +50,25 @@ class Job:
     error: str = ""
 
 
+def run_here(work, *args, **steps):
+    return work(*args, **steps)
+
+
 class Library:
     """Reads files on one background thread and analyses them on another.
 
     Everything it keeps goes in `home`, on this computer: added files, a summary of each
     file and finished results. Nothing is ever written to the telemetry folder.
+
+    `read` and `study` call the function they are given. A server passes ones that do so in
+    another process, because there the files come from strangers.
     """
 
-    def __init__(self, folder: Path, home: Path, quiet: float = QUIET_S):
+    def __init__(
+        self, folder: Path, home: Path, quiet: float = QUIET_S, read=run_here, study=run_here
+    ):
         self.folder, self.home, self.quiet = folder, home, quiet
+        self._run_read, self._run_study = read, study
         self.added = home / "added"
         self.finished = home / "results"
         self.sheets = home / "setups"  # garage exports
@@ -92,17 +103,14 @@ class Library:
                     continue
                 if folder == self.folder and time.time() - stat.st_mtime < self.quiet:
                     continue
-                found[path.name] = (
-                    stat.st_mtime,
-                    path,
-                    f"{path.name}|{stat.st_size}|{stat.st_mtime_ns}",
-                )
+                found[path.name] = (stat.st_mtime, path, _mark(path.name, stat))
         ordered = sorted(found.items(), key=lambda item: item[1][0], reverse=True)
         return {name: (path, mark) for name, (_, path, mark) in ordered}
 
     def files(self) -> dict:
         """What is known about every file. Starts reading any that are new."""
         paths = self._paths()
+        added = {name for name, (path, _) in paths.items() if path.parent == self.added}
         with self._lock:
             known = [self._scans[mark] for _, mark in paths.values() if mark in self._scans]
             waiting = len(paths) - len(known)
@@ -113,8 +121,13 @@ class Library:
         return {
             "folder": str(self.folder),
             "folderFound": self.folder.is_dir(),
-            "files": [{k: v for k, v in s.items() if k not in ("garage", "times")} for s in known],
+            "files": [
+                {k: v for k, v in s.items() if k not in ("garage", "times")}
+                | {"added": s["name"] in added}
+                for s in known
+            ],
             "sheets": sorted(path.name for path in self.sheets.iterdir()),
+            "others": sorted(path.name for path in self.others.iterdir()),
             "waiting": waiting,
         }
 
@@ -127,18 +140,24 @@ class Library:
                     if not new:
                         kept = {mark for _, mark in paths.values()}
                         self._scans = {m: s for m, s in self._scans.items() if m in kept}
-                        _write_json(
-                            self.home / "files.json",
-                            {"format": SCAN_FORMAT, "scans": self._scans},
-                        )
+                        self._keep_scans()
                         return
                 path, mark = new[0]
-                found = scan(path)
+                found = self._scan_one(path)
                 with self._lock:
                     self._scans[mark] = found
         finally:
             with self._lock:
                 self._scanning = False
+
+    def _keep_scans(self) -> None:
+        _write_json(self.home / "files.json", {"format": SCAN_FORMAT, "scans": self._scans})
+
+    def _scan_one(self, path: Path, name: str = "") -> dict:
+        try:
+            return self._run_read(scan, path, name or path.name)
+        except ValueError as error:  # the reader itself had to be stopped
+            return _unread(name or path.name) | {"error": str(error)}
 
     def add(self, name: str, source, size: int) -> dict:
         """Copies in one file from the app's file picker, and rejects it if it can't be read."""
@@ -164,13 +183,36 @@ class Library:
                     size -= len(block)
             if size:
                 raise ValueError("The file did not arrive whole. Try adding it again.")
-            found = scan(part, name)
+            found = self._scan_one(part, name)
             if found["error"]:
                 raise ValueError(found["error"])
-            part.replace(self.added / name)
+            with self._lock:
+                self._scans[_mark(name, part.stat())] = found  # so it isn't read twice
+                part.replace(self.added / name)
+                self._keep_scans()
         finally:
             part.unlink(missing_ok=True)
         return found
+
+    def remove(self, name: str) -> None:
+        """Deletes an added file, and every result it may have been part of."""
+        for folder in (self.sheets, self.others):
+            if name in {path.name for path in folder.iterdir()}:
+                (folder / name).unlink()
+                return
+        if name not in {path.name for path in self.added.iterdir()}:
+            raise ValueError("That file is no longer there.")
+        path = self.added / name
+        with self._lock:
+            known = self._scans.pop(_mark(name, path.stat()), None)
+            path.unlink()
+            self._keep_scans()
+        if known:
+            self._forget_results(known["car"])
+
+    def _forget_results(self, car: str, track: str | None = None) -> None:
+        for path in self.finished.glob(f"{_slot(car, track)}*.json"):
+            path.unlink(missing_ok=True)
 
     def _add_sheet(self, name: str, source, size: int) -> dict:
         if size > MAX_SHEET:
@@ -215,6 +257,8 @@ class Library:
         for path in self.others.iterdir():
             mark = f"{path.name}|{path.stat().st_mtime_ns}"
             if mark not in self._read:
+                if len(self._read) >= MAX_KEPT_LAPS:
+                    self._read.clear()
                 self._read[mark] = garage61.load(path)
             lap = self._read[mark]
             if lap.car == car and reference.same_track(lap, track, length):
@@ -407,7 +451,7 @@ class Library:
 
     def _key(self, car: str, track: str, files: list[tuple[Path, str]]) -> str:
         text = repr((FORMAT, car, track, sorted(mark for _, mark in files)))
-        return hashlib.sha256(text.encode()).hexdigest()[:24]
+        return f"{_slot(car, track)}{hashlib.sha256(text.encode()).hexdigest()[:24]}"
 
     def result(self, car: str, track: str, start: bool = False) -> dict:
         """A finished result, or how far along it is. `start` begins the work if needed."""
@@ -444,6 +488,7 @@ class Library:
                 job.state = "working"
             try:
                 done = self._analyse(car, track, files, job)
+                self._forget_results(car, track)  # older ones can't be reached any more
                 _write_json(self.finished / f"{key}.json", done)
                 job.state = "ready"
             except Exception as error:  # noqa: BLE001, the app shows it and the worker lives on
@@ -451,31 +496,48 @@ class Library:
                 job.state = "failed"
 
     def _analyse(self, car: str, track: str, files: list[tuple[Path, str]], job: Job) -> dict:
-        laps, setups = [], {}  # setups by run, since one setup can have several names
-        for i, (path, _) in enumerate(files, 1):
-            job.step = f"Reading file {i} of {len(files)}"
-            file = ibt.load(path, ibt.ANALYSIS_CHANNELS)
-            laps += file.laps()
-            if file.setup:
-                setups[path.stem] = file.setup
-
         def progress(step: str) -> None:
             job.step = step
 
-        found = study(laps, track, setups.values(), progress, exact=True)
-        progress("Drawing the results")
-        out = results.payload(found, setups.get(found.best.run_id))
-        return out | {"files": len(files)}
+        return self._run_study(analyse, track, [path for path, _ in files], progress=progress)
+
+
+def analyse(track: str, files: list[Path], progress) -> dict:
+    """Everything the app shows about one track, from the files of one car."""
+    laps, setups = [], {}  # setups by run, since one setup can have several names
+    for i, path in enumerate(files, 1):
+        progress(f"Reading file {i} of {len(files)}")
+        file = ibt.load(path, ibt.ANALYSIS_CHANNELS)
+        laps += file.laps()
+        if file.setup:
+            setups[path.stem] = file.setup
+    found = study(laps, track, setups.values(), progress, exact=True)
+    progress("Drawing the results")
+    out = results.payload(found, setups.get(found.best.run_id))
+    return out | {"files": len(files)}
+
+
+def _mark(name: str, stat: os.stat_result) -> str:
+    return f"{name}|{stat.st_size}|{stat.st_mtime_ns}"
+
+
+def _slot(car: str, track: str | None) -> str:
+    """How the names of stored results for a car, or for a car at one track, begin."""
+    parts = [car] if track is None else [car, track]
+    return "".join(hashlib.sha256(part.encode()).hexdigest()[:12] + "-" for part in parts)
+
+
+def _unread(name: str) -> dict:
+    return {"name": name, "recorded": results.recorded(name),
+            "when": results.run_label(Path(name).stem), "car": "", "track": "", "setup": "",
+            "laps": 0, "usable": 0, "error": "", "garage": [], "times": []}  # fmt: skip
 
 
 def scan(path: Path, name: str = "") -> dict:
     """The few facts about a file that the Files screen shows. `name` is its real name, if
     it is still being copied."""
     name = name or path.name
-    out = {"name": name, "recorded": results.recorded(name), "when": "", "car": "",
-           "track": "", "setup": "", "laps": 0, "usable": 0, "error": "",
-           "garage": [], "times": []}  # fmt: skip
-    out["when"] = results.run_label(Path(name).stem)
+    out = _unread(name)
     try:
         file = ibt.load(path, ibt.ANALYSIS_CHANNELS)
         laps = file.laps()

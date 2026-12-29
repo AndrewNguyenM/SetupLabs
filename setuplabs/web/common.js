@@ -64,11 +64,34 @@ export async function ask(path, options = {}) {
   try {
     answer = await fetch(path, { ...options, headers: { 'X-SetupLabs': '1' } });
   } catch {
-    throw new Error('SetupLabs has stopped. Start it again, then reload this page.');
+    throw new Error(UNREACHABLE);
   }
-  const body = await answer.json();
-  if (!answer.ok) throw new Error(body.error);
+  return read(answer.status, await answer.text());
+}
+
+const UNREACHABLE = 'SetupLabs can\u2019t be reached. Check that it is running and that you are online, then reload this page.';
+
+function read(status, text) {
+  let body;
+  try { body = JSON.parse(text); } catch { throw new Error(UNREACHABLE); }
+  if (status === 401) window.dispatchEvent(new Event('signedout'));
+  if (status !== 200) throw new Error(body.error);
   return body;
+}
+
+/** Sends a file, and says how much of it has arrived. */
+export function sendFile(file, onProgress) {
+  return new Promise((done, failed) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `/api/files?${new URLSearchParams({ name: file.name })}`);
+    request.setRequestHeader('X-SetupLabs', '1');
+    request.upload.addEventListener('progress', (e) => onProgress(e.loaded / e.total));
+    request.addEventListener('load', () => {
+      try { done(read(request.status, request.responseText)); } catch (error) { failed(error); }
+    });
+    request.addEventListener('error', () => failed(new Error(UNREACHABLE)));
+    request.send(file);
+  });
 }
 
 export const resultPath = ({ car, track }) => `/api/result?${new URLSearchParams({ car, track })}`;

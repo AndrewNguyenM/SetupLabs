@@ -1,0 +1,42 @@
+# How Fly.io runs SetupLabs. The app's name, region and secrets come from the deploy workflow.
+kill_signal = "SIGTERM"
+kill_timeout = "35s"
+
+[env]
+  SETUPLABS_HOME = "/data"
+  SETUPLABS_IP_HEADER = "Fly-Client-IP"
+  SETUPLABS_MAX_USERS = "50"
+  SETUPLABS_GB_EACH = "3"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Asleep when nobody is using it, which is what keeps the cost down.
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 40
+    hard_limit = 60
+
+  [[http_service.checks]]
+    path = "/health"
+    interval = "30s"
+    timeout = "10s"
+    grace_period = "30s"
+
+[[mounts]]
+  source = "setuplabs_data"
+  destination = "/data"
+  initial_size = "5GB"
+  # Grows as it fills, up to a limit that also limits the bill. Uploads are refused after that.
+  auto_extend_size_threshold = 80
+  auto_extend_size_increment = "5GB"
+  auto_extend_size_limit = "50GB"
+  snapshot_retention = 5
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"

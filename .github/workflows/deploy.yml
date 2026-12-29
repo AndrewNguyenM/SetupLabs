@@ -1,0 +1,47 @@
+name: deploy
+# Puts the site online. HOSTING.md says which secrets it needs.
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the site. The address becomes https://NAME.fly.dev
+        required: true
+        default: setuplabs
+      region:
+        description: Where it runs, such as iad, lax, lhr, fra, nrt or syd. Only matters the first time
+        required: true
+        default: iad
+permissions:
+  contents: read
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: ${{ inputs.name }}
+      REGION: ${{ inputs.region }}
+      MAIL_USER: ${{ secrets.MAIL_USER }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+    steps:
+      - name: Check that everything is filled in
+        run: |
+          for name in FLY_API_TOKEN MAIL_USER MAIL_PASSWORD ADMIN_EMAIL; do
+            if [ -z "${!name}" ]; then echo "::error::Add the secret $name first. See HOSTING.md."; exit 1; fi
+          done
+          if ! [[ "$FLY_APP" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]]; then
+            echo "::error::Use only small letters, digits and dashes in the name."; exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1.6
+      - name: Make the app, the first time
+        run: flyctl status > /dev/null 2>&1 || flyctl apps create "$FLY_APP" --org personal --yes
+      - name: Hand over the settings
+        run: |
+          printf '%s\n' "SETUPLABS_ADDRESS=https://$FLY_APP.fly.dev" "SETUPLABS_ADMIN=$ADMIN_EMAIL" \
+            "MAIL_USER=$MAIL_USER" "MAIL_PASSWORD=${MAIL_PASSWORD// /}" | flyctl secrets import --stage
+      - name: Put it online
+        run: flyctl deploy --remote-only --ha=false --yes --primary-region "$REGION"
+      - name: Check that it answers
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "https://$FLY_APP.fly.dev/health"

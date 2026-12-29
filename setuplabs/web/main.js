@@ -1,3 +1,4 @@
+import { showAccount, showPassword, showPrivacy, showSignIn } from './account.js';
 import { ask, draw, html, resultPath, sentence, shortTrack } from './common.js';
 import { showDriving } from './driving.js';
 import { showFiles } from './files.js';
@@ -7,7 +8,7 @@ import { showResult } from './result.js';
 import { showSetup } from './setup.js';
 
 const SCREENS = { result: showResult, driving: showDriving, laps: showLaps, setup: showSetup };
-const TITLES = { result: 'Result', driving: 'Driving', laps: 'Laps', setup: 'Setup', guide: 'Guide', files: 'Files' };
+const TITLES = { result: 'Result', driving: 'Driving', laps: 'Laps', setup: 'Setup', guide: 'Guide', files: 'Files', account: 'Account', password: 'Password', privacy: 'Privacy' };
 const KEY = 'setuplabs-pick';
 
 export const pick = {
@@ -18,11 +19,16 @@ export const pick = {
     this.kept = value;
     try { localStorage.setItem(KEY, JSON.stringify(value)); } catch { /* kept until reload */ }
   },
+  clear() {
+    this.kept = null;
+    try { localStorage.removeItem(KEY); } catch { /* nothing was stored */ }
+  },
 };
 
 const page = document.getElementById('page');
 let leave = () => {};
 let visit = 0;
+let session = null; // whether this is a hosted SetupLabs, and who is signed in
 
 async function show() {
   const name = location.hash.slice(2).split('?')[0] || (pick.get() ? 'result' : 'files');
@@ -37,8 +43,25 @@ async function show() {
   }
   document.title = `${TITLES[screen]} | SetupLabs`;
   window.scrollTo(0, 0);
-  if (screen === 'files') {
-    leave = showFiles(page, pick);
+  if (!session || screen === 'account') {
+    try {
+      const found = await ask('/api/session');
+      if (!current()) return;
+      session = found;
+    } catch (error) {
+      if (current()) draw(page, html`<section class="first waiting"><h1>SetupLabs is not answering.</h1><p class="lede">${error.message}</p></section>`);
+      return;
+    }
+  }
+  const { hosted, email } = session;
+  document.querySelector('nav').hidden = hosted && !email;
+  document.querySelector('nav a[href="#/account"]').hidden = !hosted;
+  if (hosted && screen === 'privacy') { showPrivacy(page); return; }
+  if (hosted && screen === 'password') { showPassword(page, location.hash.split('?')[1] ?? '', arrive); return; }
+  if (hosted && !email) { document.title = 'Sign in | SetupLabs'; showSignIn(page, arrive); return; }
+  if (hosted && screen === 'account') { showAccount(page, session, arrive); return; }
+  if (['files', 'account', 'password', 'privacy'].includes(screen)) {
+    leave = showFiles(page, pick, hosted);
     return;
   }
   const chosen = pick.get();
@@ -52,6 +75,14 @@ async function show() {
   }
   const result = await waitFor(chosen, current);
   if (result && current()) leave = SCREENS[screen](page, result, new URLSearchParams(location.hash.split('?')[1])) ?? leave;
+}
+
+/** Starts afresh after signing in or out. A link that was used must not stay in the browser's history. */
+function arrive() {
+  session = null;
+  pick.clear();
+  history.replaceState(null, '', '#/files');
+  show();
 }
 
 /** Shows how the analysis is going until there is a result. Gives up if the person leaves. */
@@ -104,5 +135,6 @@ function message(chosen, title, text, action) {
   });
 }
 
+window.addEventListener('signedout', () => { if (session?.email) arrive(); });
 window.addEventListener('hashchange', () => { show(); page.focus(); });
 show();
