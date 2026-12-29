@@ -287,7 +287,7 @@ class Library:
         tried = {
             t["fix"]["id"]: t["result"]
             for t in done
-            if not _setup_of(t["baseline"], car).changes(mine)
+            if t["fix"] and not _setup_of(t["baseline"], car).changes(mine)
         }
         for problem in problems:
             for place in problem["places"]:
@@ -314,7 +314,13 @@ class Library:
             "visible": visible,
             "test": test and self._progress(test, runs),
             "done": [
-                {"what": t["fix"], "when": t["from"], "result": t["result"]} for t in reversed(done)
+                {
+                    "what": t["fix"],
+                    "name": t.get("name", ""),
+                    "when": t["from"],
+                    "result": t["result"],
+                }
+                for t in reversed(done)
             ],
             "others": [
                 {"name": name, "setup": r["setup"], "track": r["track"], "when": r["when"]}
@@ -329,12 +335,14 @@ class Library:
             for run in runs
             if run["recorded"] > test["after"]
         ]
-        found = trial.judge(_setup_of(test["baseline"], test["car"]), test["fix"]["id"], since)
+        fix_id = test["fix"] and test["fix"]["id"]
+        found = trial.judge(_setup_of(test["baseline"], test["car"]), fix_id, since)
         return {"fix": test["fix"], "from": test["from"], **found}
 
     def start_trial(self, car: str, track: str, fix_id: str) -> None:
         runs, current = self._current(car, track)
-        chosen = guide.fix(_setup_in(current), fix_id)
+        whole = fix_id == trial.WHOLE
+        chosen = None if whole else guide.fix(_setup_in(current), fix_id)
         with self._lock:
             if self._open_trial(car, track):
                 raise ValueError("Finish or drop the test you have open first.")
@@ -342,7 +350,7 @@ class Library:
                 {
                     "car": car,
                     "track": track,
-                    "fix": chosen,
+                    "fix": chosen,  # None when it is a whole setup
                     "setup": current["setup"],
                     "from": current["when"],
                     "after": runs[-1]["recorded"],  # only files newer than this belong to it
@@ -364,6 +372,9 @@ class Library:
                 if not found["verdict"]:
                     raise ValueError("There are too few laps to compare yet.")
                 test |= {"state": "done", "result": found["verdict"] | {"laps": found["laps"]}}
+                if found["other"]:
+                    test["name"] = found["other"]["name"]
+                    test["result"]["fuel"] = found["other"]["fuel"]
             else:
                 self._trials.remove(test)
             _write_json(self.home / "tests.json", self._trials)
