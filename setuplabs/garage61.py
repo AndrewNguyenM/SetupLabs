@@ -28,6 +28,7 @@ def parse_name(path: str | Path) -> dict:
     car, _, track = match["rest"].partition(" - ")
     minutes, seconds, millis = match["time"].split(".")
     return {
+        "driver": match["driver"],
         "car": car,
         "track": track,
         "lap_time": int(minutes) * 60 + int(seconds) + int(millis) / 1000,
@@ -35,8 +36,10 @@ def parse_name(path: str | Path) -> dict:
     }
 
 
-def load(path: str | Path) -> Lap:
-    info = parse_name(path)
+def load(path: str | Path, name: str = "") -> Lap:
+    """`name` is the file's real name, if it is still being copied."""
+    name = name or Path(path).name
+    info = parse_name(name)
     data = pd.read_csv(path)
     # The first or last row can belong to the neighbouring lap.
     pct = data["LapDistPct"].to_numpy()
@@ -49,9 +52,10 @@ def load(path: str | Path) -> Lap:
     rate = 60.0
     if abs(len(data) / rate - info["lap_time"]) > 0.1:
         raise ValueError(
-            f"{Path(path).name}: {len(data)} rows do not match a {info['lap_time']:.3f} s lap at 60 Hz"
+            f"{name}: {len(data)} rows do not match a {info['lap_time']:.3f} s lap at 60 Hz"
         )
-    lap = Lap(data, rate=rate, source=Path(path).name, **info)
+    del info["driver"]
+    lap = Lap(data, rate=rate, source=name, **info)
     # Garage61 does not document codes other than 3, so any other leaves the lap undecided.
     if "PositionType" in data and lap.on_track().all():
         lap.clean = True

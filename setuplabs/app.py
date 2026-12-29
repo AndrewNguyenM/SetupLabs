@@ -43,6 +43,10 @@ class Handler(BaseHTTPRequestHandler):
             self._result(url.query, start=False)
         elif url.path == "/api/guide":
             self._ask(url.query, self.server.library.guide)
+        elif url.path == "/api/references":
+            self._ask(url.query, self.server.library.references)
+        elif url.path == "/api/reference":
+            self._ask(url.query, self.server.library.reference, "with")
         elif url.path == "/api/compare":
             self._ask(url.query, self.server.library.compare, "with")
         else:

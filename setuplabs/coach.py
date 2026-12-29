@@ -163,7 +163,10 @@ def coach(laps: list[Lap], losses: LapLoss) -> Coaching | None:
         return None
     length = float(laps[0].distance()[-1])
     passes = [
-        [_pass(lap, s, corner, limits, length) for lap, s in zip(laps, signals, strict=True)]
+        [
+            _pass(lap, s, (corner.start, corner.end), limits, length)
+            for lap, s in zip(laps, signals, strict=True)
+        ]
         for corner in losses.corners
     ]
     proven = _proven(losses.corners, passes)
@@ -242,9 +245,17 @@ def _limits(signals: list[dict[str, np.ndarray]]) -> Limits | None:
     return Limits(speeds + 2.5, brake, corner, seen)
 
 
-def _pass(lap: Lap, s: dict, corner: Corner, limits: Limits, length: float) -> Pass:
+def passes_of(lap: Lap, sections: list[tuple[float, float]], length: float) -> list[Pass]:
+    """Another driver's lap, cut the same way. One lap can't show the grip, so that is left out."""
+    s = _signals(lap, drag=0)
+    return [_pass(lap, s, section, None, length) for section in sections]
+
+
+def _pass(
+    lap: Lap, s: dict, section: tuple[float, float], limits: Limits | None, length: float
+) -> Pass:
     where = lap_position(lap)
-    a, b = np.searchsorted(where, [corner.start, corner.end])
+    a, b = np.searchsorted(where, section)
     low = a + int(np.argmin(s["v"][a:b]))
     kmh, metres = s["v"] * 3.6, where * length
     pedal, throttle = s["pedal"], s["throttle"]
@@ -260,7 +271,6 @@ def _pass(lap: Lap, s: dict, corner: Corner, limits: Limits, length: float) -> P
         return Pass(arrive=float(kmh[a : low + 1].max()), **out)
     start, end = stop
     part = {key: values[start:end] for key, values in s.items()}
-    used = limits.used(part)
     turned = np.flatnonzero(part["lat"] >= TURNING)
     turn = int(turned[0]) if len(turned) else end - start
     early = part["pedal"][: round(lap.rate)]
@@ -271,6 +281,9 @@ def _pass(lap: Lap, s: dict, corner: Corner, limits: Limits, length: float) -> P
         "build": float(np.argmax(early >= 0.9 * early.max()) / lap.rate),
         "drop": float(kmh[start] - kmh[end - 1]),
     }
+    if limits is None:
+        return Pass(arrive=float(kmh[a : start + 1].max()), **out)
+    used = limits.used(part)
     if turn >= MIN_SAMPLES:
         out["straight"] = float(used[:turn].mean())
         out["straight_m"] = float(metres[start + turn - 1] - metres[start])

@@ -1,7 +1,9 @@
 // The driving coach: the weakest corners, how good the braking is, and what to try.
-import { count, draw, html, line, listed, metres, outline, sampleAt, shortTrack } from './common.js';
+import { count, draw, html, listed, metres, outline, sampleAt, shortTrack } from './common.js';
+import { referenceSection, runReference } from './reference.js';
 import { cornerMap, runCornerMap } from './cornermap.js';
 import { name, ranked } from './losses.js';
+import { point, span, traces } from './traces.js';
 
 const WORTH = 0.05; // typical loss, in seconds, below which a corner is fine as it is
 const GRADES = { good: 'Good', close: 'Close', work: 'Needs work' };
@@ -52,8 +54,8 @@ export function showDriving(page, r, asked) {
   }
   const order = ranked(r);
   const picked = Number(asked.get('corner') ?? NaN);
-  draw(page, html`${hero(r, order)}${corners(r, order, picked)}${braking(r)}
-    <section class="panel"><h2>What this can and can't tell you.</h2><p class="lede">It compares you with yourself, not with a faster driver. A corner that you always drive the same way, but slowly, can look fine here. The grip figures are also your own: the most this car has shown on these laps.</p></section>`);
+  draw(page, html`${hero(r, order)}${corners(r, order, picked)}${braking(r)}${referenceSection()}
+    <section><h2>What this can and can't tell you.</h2><p class="lede">Your corners and braking are compared with your own laps. A corner that you always drive the same way, but slowly, can look fine there. Add a faster lap above to find those. The grip figures are also your own: the most this car has shown on these laps.</p></section>`);
 
   const buttons = [...page.querySelectorAll('[data-corner]')];
   let stop = () => {};
@@ -70,7 +72,9 @@ export function showDriving(page, r, asked) {
   const start = r.losses.corners[picked] ? picked : order[0].index;
   choose(start);
   if (start === picked) page.querySelector('#corners').scrollIntoView();
-  return () => stop();
+  const leave = runReference(page, r);
+  page.querySelector('#faster').addEventListener('click', () => page.querySelector('#reference').scrollIntoView());
+  return () => { stop(); leave(); };
 }
 
 const where = (r) => html`<p class="where">${r.car} at ${shortTrack(r.track)} <a href="#/files">Change</a></p>`;
@@ -81,7 +85,7 @@ function hero(r, order) {
   return html`<section class="hero"><div class="words">${where(r)}
     <h1>${top.length ? `Section ${top[0].index + 1} costs you most.` : 'No weak corners.'}</h1>
     <p class="lede">${top.length ? `You usually lose most time in ${listed(places)}, against your own quickest clean pass through each.` : 'You drive every corner about as well as your own best pass, every lap.'} ${brakingLine(r)}</p>
-    <div class="actions"><button class="go" data-go="${order[0].index}">See what to work on</button></div></div>${r.map && trackMap(r, top)}</section>`;
+    <div class="actions"><button class="go" data-go="${order[0].index}">See what to work on</button><button class="open" id="faster">Compare with a faster lap</button></div></div>${r.map && trackMap(r, top)}</section>`;
 }
 
 function trackMap(r, top) {
@@ -112,20 +116,24 @@ function corners(r, order, picked) {
 function showCorner(box, r, index) {
   const corner = r.losses.corners[index];
   const coached = r.driving.corners[index];
+  const { quickest } = corner;
+  const { usualLap } = coached;
+  const passes = [{ trace: r.laps[quickest], label: `Quickest clean pass, ${name(r, quickest)}` }];
+  if (usualLap !== null && usualLap !== quickest) passes.push({ trace: r.laps[usualLap], label: `A typical pass, ${name(r, usualLap)}` });
   draw(box, html`<h3>Section ${index + 1}, slowest at ${metres(corner.metres)}</h3><p style="margin-top:6px">${summary(corner, coached)}</p>
     ${r.map && cornerMap(r, corner, coached)}
     ${advice(corner, coached, index)}
     <div class="halves" style="margin-top:32px;gap:28px 40px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))">${phases(coached.phases)}${aims(coached.aims)}</div>
-    ${traces(r, corner, coached)}`);
+    ${traces(r, corner, passes)}`);
   const plots = [...box.querySelectorAll('.plot')];
   for (const plot of plots) {
-    plot.addEventListener('pointermove', (e) => point(plots, r, corner, coached, sampleAt(e, span(r, corner).n)));
-    plot.addEventListener('pointerleave', () => point(plots, r, corner, coached, null));
+    plot.addEventListener('pointermove', (e) => point(plots, r, corner, passes, sampleAt(e, span(r, corner).n)));
+    plot.addEventListener('pointerleave', () => point(plots, r, corner, passes, null));
   }
   if (!r.map) return () => {};
   const { from, n } = span(r, corner);
   return runCornerMap(box, r, corner, coached, (at) => {
-    point(plots, r, corner, coached, at === null || at < from || at >= from + n ? null : at - from);
+    point(plots, r, corner, passes, at === null || at < from || at >= from + n ? null : at - from);
   });
 }
 
@@ -173,42 +181,6 @@ function aims(found) {
   const rows = Object.entries(found).filter(([, pair]) => pair);
   return html`<div><table class="rows"><thead><tr><th scope="col">What to aim for</th><th scope="col">Quicker passes</th><th scope="col">Others</th></tr></thead>
     <tbody>${rows.map(([key, pair]) => html`<tr><th scope="row">${AIMS[key][0]}</th>${pair.map((v, i) => html`<td>${i ? AIMS[key][1](v) : html`<strong>${AIMS[key][1](v)}</strong>`}</td>`)}</tr>`)}</tbody></table></div>`;
-}
-
-function span(r, corner) {
-  const size = r.laps[0].speed.length;
-  const from = Math.floor(corner.from * size);
-  return { size, from, n: Math.min(Math.ceil(corner.to * size), size - 1) - from + 1 };
-}
-
-const PLOTS = [['Speed', 'speed', 'km/h', 150], ['Brake pedal', 'brake', '%', 120], ['Throttle', 'throttle', '%', 80]];
-
-function traces(r, corner, { usualLap }) {
-  const { from, n } = span(r, corner);
-  const cut = (lap, key) => r.laps[lap][key].slice(from, from + n);
-  const pair = usualLap !== null && usualLap !== corner.quickest;
-  const x = (i) => (i / (n - 1)) * 1000;
-  return html`<div style="margin-top:32px"><div class="legend"><span><i style="--key:var(--orange)"></i>Quickest clean pass, ${name(r, corner.quickest)}</span>${pair && html`<span><i style="--key:var(--blue)"></i>A typical pass, ${name(r, usualLap)}</span>`}</div>
-    ${PLOTS.map(([title, key, unit, height]) => {
-      const best = cut(corner.quickest, key);
-      const usual = pair ? cut(usualLap, key) : best;
-      const [low, high] = key === 'speed' ? [Math.min(...best, ...usual) - 5, Math.max(...best, ...usual) + 5] : [0, 104];
-      const y = (v) => height - ((v - low) / (high - low)) * height;
-      const path = (values) => line(n, x, (i) => y(values[i]));
-      return html`<div class="split small" style="margin-top:14px"><strong>${title}</strong><span class="read soft" data-key="${key}" data-unit="${unit}"></span></div>
-        <div class="plot" style="height:${height}px;background:var(--ground)"><svg viewBox="0 0 1000 ${height}" preserveAspectRatio="none" role="img" aria-label="${title} by distance on both passes">
-        ${pair && html`<path class="b" d="${path(usual)}"/>`}<path class="a" d="${path(best)}"/><path class="cross"/></svg></div>`;
-    })}<div class="split small soft" style="margin-top:6px" aria-hidden="true"><span>${metres(corner.from * r.length)}</span><span>Distance round the lap</span><span>${metres(corner.to * r.length)}</span></div></div>`;
-}
-
-function point(plots, r, corner, { usualLap }, at) {
-  const { size, from, n } = span(r, corner);
-  for (const plot of plots) {
-    plot.querySelector('.cross').setAttribute('d', at === null ? '' : `M${(at / (n - 1)) * 1000},0V200`);
-    const read = plot.previousElementSibling.querySelector('.read');
-    const value = (lap) => Math.round(r.laps[lap][read.dataset.key][from + at]);
-    read.textContent = at === null ? '' : `${metres(((from + at) / size) * r.length)}: ${value(corner.quickest)}${usualLap === null ? '' : ` and ${value(usualLap)}`} ${read.dataset.unit}`;
-  }
 }
 
 const zones = (r) => r.driving.corners.map((c, index) => ({ ...c.braking, index })).filter((z) => z.grade);

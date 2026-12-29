@@ -22,6 +22,7 @@ found a setup change it can justify**, because the ride heights in normal laps b
 | Downforce map against ride height | Synthetic car only: real laps do not vary enough |
 | Lap simulator | Real laps, but up to 1.5 s off on tracks it was not fitted to |
 | Driving coach | Real laps from 4 cars. Its advice has not been tested by driving it yet |
+| Comparison with another lap | Real Garage 61 laps, but only the driver's own so far |
 | Setup guide | Published advice, not proven on laps. Tests compared on real laps from one setup |
 | App | 33 real files from 7 cars, in Chromium on Linux. Not yet on Windows |
 | Optimizer | Suggests changes on a synthetic car, refuses on the real one |
@@ -45,6 +46,8 @@ track, then press Analyze. That usually takes a minute or two the first time and
 - **Driving**: your weakest corners, how good your braking is in each one, and what to try. A
   close-up map marks where you brake, turn in and get back to full throttle, and replays your quickest and
   a typical pass in real time. Advice is marked as shown by your own laps or as general driving advice.
+  Add a Garage 61 lap (`.csv`) from a faster driver on the Files screen to see where they gain on you
+  and what they do differently there.
 - **Laps**: any lap against your best, as charts or as a race on the map.
 - **Setup**: every check each idea passed or failed, and which garage settings can be judged at all.
 - **Guide**: say what the car is doing and get changes to try, taken from published setup guides. These
@@ -91,8 +94,10 @@ A change is only suggested for a test drive if all of these hold:
 - Springs are assumed linear. Running on the bump rubbers is flagged, not modelled.
 - Centre-of-gravity height and the tyre's share of ride-height movement are assumed values in
   `lapsim.py`.
-- The driving coach compares a driver with themselves, not with a faster one. A corner that is always
-  driven equally badly can look fine. The lines between good and bad braking are rules of thumb.
+- The driving coach's advice compares a driver with themselves. A corner that is always driven equally
+  badly can look fine unless a faster lap is added. The lines between good and bad braking are rules of thumb.
+- A Garage 61 lap file doesn't say which setup, fuel or weather it was driven with, so part of a gap
+  can come from those. Its car, track and lap time are only in the file's name, so don't rename it.
 - The guide can't read `.sto` files, because iRacing encrypts them. Open one in iRacing's garage, export
   it, and add the `.htm` file. The names and units in an export have not been checked for every car.
 - An `.ibt` file holds one setup. A setup changed in the middle of a recording is not noticed.
